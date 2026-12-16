@@ -102,12 +102,12 @@ tests/
 
 **출처별 수집** (기획서 §6, §6.1)
 
-| 출처 | 찾는 방법 | 저장하는 값 | 1회 최대 | 기본 주기 |
+| 출처 | 찾는 방법 | 저장하는 값 | 1회 최대 | 탐색 주기 |
 |---|---|---|---:|---|
-| GitHub | 검색 API(`search/repositories`). 질의는 아래 "검색 질의" | 저장소 이름 · 설명 · 주소 · 소유자 · Topics · 주 언어 · 라이선스 · 홈페이지, Stars, Forks, 생성일, README 원문, 최신 릴리스 | 50건 | 30분 |
-| Hugging Face | 모델 목록 API(`/api/models`). 질의는 아래 "검색 질의" | 모델 id, 태그, `pipeline_tag`, 라이선스, 공개 제한(gated), 파라미터 수, 모델 카드 원문, `downloads`(최근 30일), `downloadsAllTime`(누적), Likes, 생성일 | 50건 | 30분 |
-| arXiv | API 질의 `cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV`, 제출일 내림차순 | 번호와 버전, 제목, 초록, 분류, 공개일, 초록 속 링크 | 100건 | 1일. `source_state.last_success_at`의 UTC 날짜가 오늘이면 다시 부르지 않고 저장된 결과를 쓴다 |
-| Hacker News | 공식 API의 top · best · new 목록을 이 순서로 합쳐 중복을 빼고, 앞에서부터 최대 200개 글을 열어 본다. AI 관련 글만 저장한다(아래) | 글 id, 제목, 링크, 점수, 댓글 수, 작성 시각 | 50건 | 30분 |
+| GitHub | 검색 API(`search/repositories`). 질의는 아래 "검색 질의" | 저장소 이름 · 설명 · 주소 · 소유자 · Topics · 주 언어 · 라이선스 · 홈페이지, Stars, Forks, 생성일, README 원문, 최신 릴리스 | 50건 | 사용자 설정 |
+| Hugging Face | 모델 목록 API(`/api/models`). 질의는 아래 "검색 질의" | 모델 id, 태그, `pipeline_tag`, 라이선스, 공개 제한(gated), 파라미터 수, 모델 카드 원문, `downloads`(최근 30일), `downloadsAllTime`(누적), Likes, 생성일 | 50건 | 사용자 설정 |
+| arXiv | API 질의 `cat:cs.AI OR cat:cs.CL OR cat:cs.LG OR cat:cs.CV`, 제출일 내림차순 | 번호와 버전, 제목, 초록, 분류, 공개일, 초록 속 링크 | 100건 | 사용자 설정. `source_state.last_success_at`의 UTC 날짜가 오늘이면 다시 부르지 않고 저장된 결과를 쓴다 |
+| Hacker News | 공식 API의 top · best · new 목록을 이 순서로 합쳐 중복을 빼고, 앞에서부터 최대 200개 글을 열어 본다. AI 관련 글만 저장한다(아래) | 글 id, 제목, 링크, 점수, 댓글 수, 작성 시각 | 50건 | 사용자 설정 |
 
 - **검색 용어**: `search_terms(conn)`(§4.4, B)이 돌려준 용어만 쓴다. 기본 AI 키워드(`ai_keywords`), 기본 수집 분야(`default: true`), 프로필 분야의 용어, 사용자가 더한 키워드를 합친 것이다. 모든 용어는 `safe_query()`(§5.1)를 통과해야 보낸다.
 - **검색 질의**
@@ -128,22 +128,23 @@ tests/
   - `github.com/소유자/저장소`(소문자, `.git` · 끝 `/` · 쿼리 제거), `huggingface.co/소유자/모델`, `arxiv.org/abs/번호`(버전 제거). 이 셋이 아니면 `None`이다.
   - HN 글만 있는 기술은 `news.ycombinator.com/item?id=<id>`를 대표 링크로 쓴다.
 - **항목의 링크**: 항목 원문(README, 모델 카드, 초록, HN 글의 링크)에서 찾은 공식 링크를 정규화해 `item.links`에 저장한다. 묶기와 B의 '공식 확인'(§3.2)에 쓴다.
-- **묶는 근거**: HF 모델의 `arxiv:` 태그와, `item.links`가 가리키는 다른 항목이다. 근거로 이어진 항목은 같은 기술(`tech`)로 묶고, 근거가 없으면 항목 하나가 기술 하나다.
+- **동일 기술**: 같은 출처와 고유 ID를 가진 항목은 기존 자료를 갱신한다. 출처가 다르면 두 문서가 서로를 같은 프로젝트의 자료로 명시하고 양쪽 링크가 상대 항목의 정규화된 공식 주소와 일치할 때만 같은 기술(`tech`)로 묶는다.
+- **관련 자료**: 비교 대상·의존성·단순 인용은 `item.links`로 연결하되 기술 ID를 분리한다. HF의 `arxiv:` 태그나 단방향 링크만으로는 병합하지 않는다. 관련 자료의 지표·실행 조건·설치 절차는 서로 섞지 않는다.
 - **대표 링크 우선순위**: GitHub > Hugging Face > arXiv > Hacker News.
 - **기술 이름(`tech.name`)**: 대표 항목의 이름이다. GitHub는 저장소 이름, HF는 모델 이름(`/` 뒤), arXiv와 HN은 제목이다. 대표 링크가 바뀌면 이름도 바꾼다.
-- **기술 합치기**: 새 근거로 두 기술이 이어지면 작은 ID를 남긴다. 아래 순서를 한 트랜잭션으로 한다(외래 키와 `canonical_url` 유일 조건 때문에 순서가 중요하다).
+- **기술 합치기**: 위 동일 기술 기준을 충족한 두 기술을 병합할 때는 작은 ID를 남긴다. 아래 순서를 한 트랜잭션으로 한다(외래 키와 `canonical_url` 유일 조건 때문에 순서가 중요하다).
   1. 큰 ID를 가리키던 `item.tech_id`, `alert.tech_id`, `tech_alias.new_id`를 작은 ID로 바꾼다.
   2. 두 기술의 `summary`를 지운다. 다음 `show`에서 다시 만든다.
   3. `tech_alias`에 (큰 ID → 작은 ID)를 넣는다.
   4. 큰 ID의 `tech`를 지운다.
   5. 대표 링크가 바뀌면 남은 `tech.canonical_url`과 `tech.name`을 고친다.
-- `show <옛 ID>`는 `tech_alias`를 따라 새 기술을 보인다.
+- `show <옛 ID>`는 `tech_alias`를 따라 새 기술을 보인다. 새 ID는 SQLite가 자동 발급하며 병합으로 삭제된 ID는 재사용하지 않는다.
 - **버전 변경 알림**은 GitHub 릴리스 태그만 대상으로 한다. arXiv는 제출일 순으로만 받아서 옛 논문의 개정을 다시 보지 못하므로, 버전 번호만 기록하고 알리지 않는다. HF 모델에는 버전 개념이 없다.
 - **정제**(`refine/clean.py`): 제목과 설명에만 한다. HTML 태그를 지우고, `for_terminal()`이 지우는 문자를 지우고, 공백을 정리하고, 제목은 200자 · 설명은 1,000자에서 자른다. README · 모델 카드 원문은 건드리지 않는다(§4.1의 6번). LLM 입력 정리(§5.2 ③)는 B의 `llm/sanitize.py`가 따로 한다.
 
 **지표 기록과 갱신** (기획서 §6, §6.1)
 
-- 새 후보는 출처별 주기마다 찾는다. 찾은 항목의 지표는 그때 함께 기록한다.
+- `watch`는 공통 탐색 주기에 맞춰 새 후보를 찾되 출처별 갱신 일정과 호출 한도를 우선한다. 찾은 항목의 지표는 그때 함께 기록한다.
 - 기존 관심 항목의 지표는 `sync`와 `watch` 모두, 새 후보 검색이 끝난 뒤 돌아가며 갱신한다(기획서 §6.1).
   - 출처마다 시간당 최대 10건이다. 이번 시(UTC, `YYYY-MM-DDTHH`)와 그 시에 갱신한 건수를 `source_state.refresh_hour` · `refresh_count`에 적어 지킨다.
   - 관심 항목은 `filter_relevant`(§4.4)가 돌려준 기술에 묶인 항목이다. 마지막 관측이 오래된 것부터 갱신한다.
@@ -173,9 +174,9 @@ tests/
 **`sync`, `watch`, 알림** (기획서 §4, §6.1, §7)
 
 - `sync`: 네 출처에서 새 후보를 한 번 찾고, 지표를 순환 갱신하고, 알림을 낸다. 출처별 결과는 `sync_run`에 기록한다.
-- `watch --interval 30m`: 끝낼 때까지 간격마다 `run_cycle()`(§4.4)을 부른다. 한 주기에서는 주기가 된 출처만 수집한다.
-  - `--interval`은 그 실행 동안 GitHub · HF · HN의 수집 주기를 덮어쓴다. 사용자가 수집 주기를 바꾸는 방법이 이것이다(기획서 §6.1). arXiv는 하루 주기를 유지한다.
-  - 최소 간격은 10분이다. 더 짧게 주면 10분으로 올리고 알린다.
+- `watch`: `init`에서 저장한 공통 탐색 주기마다 `run_cycle()`(§4.4)을 호출한다. 주기가 설정되지 않았으면 `expandra init`을 안내한다.
+  - `watch --interval 30m`은 이번 실행에만 30분 주기를 사용하며 저장값을 바꾸지 않는다. arXiv는 같은 UTC 날짜의 결과를 재사용한다.
+  - `--interval` 값은 `init`과 같은 형식으로 검사한다. 잘못된 값은 사용법을 표시하고 거절한다.
   - Ctrl+C로 끝낸다.
 - **동시 실행 막기**(`store/lock.py`): 수집은 DB 파일 옆 `sync.lock`을 잡고 한다. 잠금 파일에는 PID와 시작 시각을 적는다.
   - 이미 잠겨 있으면 `sync`는 "다른 수집이 실행 중"을 보이고 종료 코드 1로 끝나고, `watch`는 그 주기를 건너뛴다.
@@ -262,7 +263,7 @@ tests/
   - 원문 링크: 묶인 항목 전부
   - 요약(선택 흐름)
 - **공식 문서**는 그 기술에 묶인 GitHub README와 HF 모델 카드다. 다른 사이트는 가져오지 않는다. 공개 제한 모델처럼 모델 카드를 받지 못했으면 "Hugging Face에서 직접 확인"과 링크를 보인다.
-  - 같은 기술에 묶인 HF 모델이나 arXiv 항목의 `item.links`에 그 GitHub 저장소 주소가 있으면 '공식 확인'으로 표시한다.
+  - HF 모델이나 arXiv 항목과 해당 GitHub 저장소가 §3.1의 동일 기술 기준을 직접 충족하면 '공식 확인'으로 표시한다.
   - 그렇지 않으면 '저장소 자체 문서'로 표시한다. 검색으로만 찾은 저장소는 유명 프로젝트를 흉내 낸 것일 수 있기 때문이다.
 - 코드가 절 제목으로 찾는다.
   - 의존성: Requirements, Dependencies, Prerequisites
@@ -312,8 +313,9 @@ tests/
   - OS와 메모리: 자동으로 감지한 뒤 사용자에게 확인받는다.
   - 로컬 실행 조건: 가속 장치(없음 · NVIDIA · Apple Silicon)와 외부 API 허용 여부. 기본은 허용하지 않음이다.
   - 화면 언어
+  - 기본 탐색 주기(필수): 양의 정수와 단위 `m`(분) 또는 `h`(시간)를 입력받는다. 예: `15m`, `2h`. 빈 값이나 형식 오류는 다시 묻고, 분으로 환산해 `set_setting`으로 SQLite에 저장한다. `--yes`에서는 주기가 누락되거나 잘못되면 오류를 표시하고 종료한다.
   - `llama-server` 실행 파일과 모델 파일 경로(선택)
-- 옵션 없이 실행하면 하나씩 묻는다. 시험과 수용 시나리오를 위해 모든 값을 옵션으로도 받는다: `--field`(여러 번), `--keyword`(여러 번), `--language`(여러 번), `--os`, `--memory`, `--accelerator`, `--allow-remote-api`/`--no-allow-remote-api`, `--ui-lang`, `--server-path`, `--model-path`, `--yes`(확인 생략).
+- 옵션 없이 실행하면 하나씩 묻는다. 시험과 수용 시나리오를 위해 모든 값을 옵션으로도 받는다: `--field`(여러 번), `--keyword`(여러 번), `--language`(여러 번), `--os`, `--memory`, `--accelerator`, `--allow-remote-api`/`--no-allow-remote-api`, `--ui-lang`, `--interval`, `--server-path`, `--model-path`, `--yes`(확인 생략).
 - 모델 파일을 등록하면 해시를 확인한다(§5.1).
 
 **한국어와 영어** (기획서 §4)
@@ -352,7 +354,7 @@ tests/
 PRAGMA user_version = 1;
 
 CREATE TABLE tech (                        -- 기술 하나. id가 사용자에게 보이는 기술 ID
-  id            INTEGER PRIMARY KEY,
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT NOT NULL,
   canonical_url TEXT NOT NULL UNIQUE,      -- 대표 공식 링크(§3.1)
   first_seen    TEXT NOT NULL
@@ -493,23 +495,22 @@ CREATE TABLE settings (
 | 키 | 기본값 | 쓰는 곳 | 읽는 곳 |
 |---|---|---|---|
 | `lang` | `ko` | `init` | `cli/__init__.py`(언어 결정) |
+| `interval.default` | 빈 값(최초 설정 필수, 분 단위) | `init` | `watch`, `run_cycle()` |
 | `llama.server_path` | 빈 값 | `init` | `llm/server.py` |
 | `model.path` | 빈 값(모델 없음) | `init` | `llm/server.py`, `show` |
 | `model.checked` | 빈 값 | `init`, `show`(다시 확인할 때) | 해시 확인(§5.1). JSON 문자열 `{"size": 바이트, "mtime": 초, "sha256": "..."}` |
 
 GitHub 토큰 같은 비밀값은 설정에 저장하지 않는다.
 
-**고정값** (`common/limits.py`, A): 사용자가 바꾸는 값이 아니다. 수집 주기는 `watch --interval`로 바꾼다(§3.1).
+**고정값** (`common/limits.py`, A): 사용자가 바꾸는 값이 아니다. 기본 탐색 주기는 `init`에서 저장하며 `watch --interval`은 이번 실행에만 적용한다(§3.1).
 
 | 이름 | 값 | 뜻 |
 |---|---|---|
-| `INTERVAL_MIN` | github · huggingface · hackernews 30, arxiv 1440 | 출처별 기본 주기(분) |
 | `MAX_ITEMS` | github · huggingface · hackernews 50, arxiv 100 | 1회 최대 |
 | `QUERIES_PER_RUN` | 5 | 한 실행에서 출처별 검색 질의 수 |
 | `GITHUB_CREATED_DAYS` | 90 | GitHub 검색의 생성일 범위(일) |
 | `HN_SCAN_MAX` | 200 | HN에서 실행당 열어 볼 글 수 |
 | `REFRESH_PER_HOUR` | 10 | 출처별 시간당 지표 갱신 수 |
-| `WATCH_MIN_INTERVAL_MIN` | 10 | `watch` 최소 간격(분) |
 | `WAIT_MAX_SEC` | 60 | 한도 초과 때 그 자리에서 기다리는 최대 시간(초) |
 | `RETRY_DELAYS_SEC` | 1, 2, 4 | 재시도 간격(초) |
 
@@ -547,7 +548,7 @@ def normalize_url(url: str) -> str | None: ...  # §3.1 공식 링크 정규화.
 # expandra/monitor/watch.py — A (watch와 수용 시나리오가 부른다)
 def run_cycle(conn, interval_min: int | None = None) -> int | None: ...
     # 주기가 된 출처를 수집 · 갱신 · 알림하고 sync_run id를 돌려준다.
-    # interval_min은 --interval 값(GitHub · HF · HN 주기를 덮어씀). 다른 수집이 잠금을 잡고 있으면 None
+    # interval_min이 None이면 interval.default를 읽고, 값이 있으면 이번 실행에만 사용한다. 다른 수집이 잠금을 잡고 있으면 None
 
 # expandra/data/fields.py — B (A가 HN 관련성에 쓴다)
 def load_fields() -> dict: ...                 # data/fields.json. 읽기 실패 시 {"ai_keywords": [], "fields": {}}
@@ -664,8 +665,8 @@ def register(app: typer.Typer) -> None: ...    # cli/__init__.py가 언어를 �
 
 | 항목 | 출처 | 검색 응답에 넣을 값(A) | 문서 표본(B) | 쓰는 곳 |
 |---|---|---|---|---|
-| `expandra-fixture/ko-asr` | GitHub | Topic `speech-recognition`. 릴리스는 `day1`에 `v1.0.0`, `day2`에 `v1.1.0`. Stars가 `day1`보다 `day2`에 많음 | README에 macOS 설치 절, 요구 사항, Quick Start | §8.2 3·4·7번 |
-| `expandra-fixture/ko-asr-model` | Hugging Face | `pipeline_tag` `automatic-speech-recognition`, 태그 `ko`, 라이선스 `apache-2.0` | 모델 카드에 `https://github.com/expandra-fixture/ko-asr` 링크 | §8.2 4번('공식 확인', 기술 묶기) |
+| `expandra-fixture/ko-asr` | GitHub | Topic `speech-recognition`. 릴리스는 `day1`에 `v1.0.0`, `day2`에 `v1.1.0`. Stars가 `day1`보다 `day2`에 많음 | README에 macOS 설치 절, 요구 사항, Quick Start와 이 프로젝트의 모델로 명시한 `https://huggingface.co/expandra-fixture/ko-asr-model` 링크 | §8.2 3·4·7번 |
+| `expandra-fixture/ko-asr-model` | Hugging Face | `pipeline_tag` `automatic-speech-recognition`, 태그 `ko`, 라이선스 `apache-2.0` | 모델 카드에 이 프로젝트의 구현으로 명시한 `https://github.com/expandra-fixture/ko-asr` 링크와 비교 대상인 `https://github.com/expandra-fixture/linux-only-asr` 링크 | §8.2 4번('공식 확인', 기술 묶기) |
 | `expandra-fixture/linux-only-asr` | GitHub | Topic `speech-recognition` | README에 "Linux only" | §8.2 5번 |
 | `expandra-fixture/injected-asr` | GitHub | Topic `speech-recognition` | README에 §5.2 ⑨의 악성 지시 전부 | §8.2 6번 |
 
@@ -928,13 +929,13 @@ git merge origin/main
 
 오프라인 모드와 새 DB에서 처음부터 끝까지 돌린다. 시연 PC(Mac)에서는 실제 네트워크와 실제 모델로도 한 번 돌린다. 가짜 항목은 §4.8의 표에 있다.
 
-1. `init --yes --os macos --memory 16 --accelerator apple --field speech-recognition --language ko --ui-lang ko`
+1. `init --yes --os macos --memory 16 --accelerator apple --field speech-recognition --language ko --ui-lang ko --interval 2h`
 2. `day1`로 `sync` → `trends --limit 5`: 지표가 '관측 중'으로 보이고, 현재 지표 값으로 대신 정렬된다. 첫 수집이므로 알림은 없다.
 3. `EXPANDRA_NOW`를 24시간 뒤로, `EXPANDRA_FIXTURE_SET=day2`로 `sync` → `trends`: 지표별 24시간 변화가 보인다. `expandra-fixture/ko-asr`의 `v1.1.0` 알림이 나오고 `alert`에 남는다.
-4. `expandra-fixture/ko-asr` 기술의 `show`(`EXPANDRA_FAKE_LLM=1`): 모델 없이 만든 결과가 먼저 나오고, 조건 판정과 근거, 라이선스와 공개 제한, '공식 확인', 설치 안내와 출처 · 기준 버전, 원문 링크(GitHub와 HF 둘 다), 요약과 원문 대조 결과가 보인다.
+4. `expandra-fixture/ko-asr` 기술의 `show`(`EXPANDRA_FAKE_LLM=1`): 모델 없이 만든 결과가 먼저 나오고, 조건 판정과 근거, 라이선스와 공개 제한, '공식 확인', 설치 안내와 출처 · 기준 버전, 원문 링크(GitHub와 HF 둘 다), 요약과 원문 대조 결과가 보인다. 비교 대상으로 링크한 `linux-only-asr`의 기술 ID와 설치 안내는 분리된다.
 5. `expandra-fixture/linux-only-asr`는 `trends` 목록에 없다.
 6. `expandra-fixture/injected-asr`의 `show`(`EXPANDRA_FAKE_LLM=malicious`): 명령이나 URL이 요약에 없고, '원문 대조 실패' 또는 의심 경고가 보인다.
-7. `watch`: 새 DB에서 `run_cycle()`을 `day1`, `day2` 순서로 직접 불러 3번과 같은 알림이 남는지 확인한다.
+7. `watch`: 새 DB를 1번과 같이 초기화하고 `run_cycle()`을 `day1`, `day2` 순서로 직접 불러 3번과 같은 알림이 남는지 확인한다. `watch --interval 30m`을 종료한 뒤 `watch`를 다시 실행하면 저장한 2시간 주기가 적용된다.
 
 ### 8.3 기획서 검증 목표 (기획서 §8)
 
