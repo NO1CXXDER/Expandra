@@ -4,9 +4,12 @@ import re
 from collections.abc import Iterable
 from functools import lru_cache
 
+# 영문 키워드 뒤에서 흔히 쓰이는 조사만 허용한다. 조사 뒤에도 단어 경계가 필요하다.
+_PARTICLE = r"(?:(?:에서|에게|으로|로|에|와|과|부터|까지)(?:는|도|만)?|은|는|이|가|을|를|의|도|만)?"
+
 
 def _normalize(text: str) -> str:
-    return " ".join(text.casefold().replace("-", " ").split())
+    return " ".join(text.casefold().replace("-", " ").replace("_", " ").split())
 
 
 @lru_cache(maxsize=512)
@@ -22,7 +25,7 @@ def _keyword_pattern(term: str) -> re.Pattern[str]:
         elif not last.endswith("s"):
             variants.append(term + "s")
     alternatives = "|".join(map(re.escape, variants))
-    return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)")
+    return re.compile(rf"(?<!\w)(?:{alternatives}){_PARTICLE}(?!\w)")
 
 
 def _matches_any(texts: Iterable[str], keyword: str) -> bool:
@@ -34,7 +37,7 @@ def _matches_any(texts: Iterable[str], keyword: str) -> bool:
 
 
 def matches_keyword(text: str, keyword: str) -> bool:
-    """단어 단위로 비교한다. LLMs는 llm에 맞고 storage는 rag에 맞지 않는다."""
+    """단어 단위로 비교한다. 'awesome_llm'과 'LLM을'에서 llm을 찾고 storage에서 rag를 제외한다."""
     return _matches_any((_normalize(text),), keyword)
 
 
