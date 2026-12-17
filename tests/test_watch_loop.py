@@ -6,37 +6,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from expandra import i18n
 from expandra.common.timeutil import format_utc, parse_utc
 from expandra.monitor import loop, watch
 from expandra.monitor.loop import run_lines, watch_loop
 from expandra.store import lock
 from expandra.store.db import connect
-from expandra.store.settings import get_setting, set_setting
 
 START = parse_utc("2026-12-17T03:00:00Z").timestamp()
 MIN, HOUR = 60, 3600
-
-# 2단계에서 i18n/ko/collect.json으로 옮긴다.
-TEXTS = {
-    "collect.watch.no_interval": "탐색 주기가 없습니다. 먼저 expandra init을 실행해 주세요.",
-    "collect.watch.started": "{interval}마다 새 기술을 찾습니다. Ctrl+C로 끝냅니다.",
-    "collect.watch.collecting": "{time} 수집을 시작합니다.",
-    "collect.watch.locked": "다른 수집이 실행 중이라 이번 주기는 건너뜁니다.",
-    "collect.watch.next": "다음 수집: {time}",
-    "collect.watch.stopped": "끝냈습니다. 저장한 자료는 그대로 있습니다.",
-    "collect.watch.done_ok": "수집을 마쳤습니다. {count}건을 저장했습니다.",
-    "collect.watch.done_partial": "일부만 수집했습니다. {count}건을 저장했습니다.",
-    "collect.watch.done_failed": "수집하지 못했습니다.",
-    "collect.alert.title": "알림 {count}건",
-    "collect.alert.new_version": "새 버전: {name} {tag} (ID {id})",
-}
-
-
-@pytest.fixture(autouse=True)
-def texts(monkeypatch):
-    for key, text in TEXTS.items():
-        monkeypatch.setitem(i18n._strings("ko"), key, text)
+STOPPED = "끝냈습니다. 저장한 자료는 그대로 있습니다."
 
 
 @pytest.fixture
@@ -120,39 +98,18 @@ def cycles(monkeypatch):
 
 def test_runs_at_once_and_then_every_interval(conn, cycles):
     world = cycles.start(95 * MIN)
-    assert world.run(conn, 30) == 0
+    world.run(conn, 30)
     assert cycles.calls == [(0, 30), (30 * MIN, 30), (60 * MIN, 30), (90 * MIN, 30)]
     assert f"다음 수집: {local(START + 30 * MIN)}" in world.out
     assert world.out[0] == "30m마다 새 기술을 찾습니다. Ctrl+C로 끝냅니다."
 
 
-def test_saved_interval_is_used_without_the_option(conn, cycles):
-    set_setting(conn, "interval.default", "120")
-    world = cycles.start(5 * HOUR)
-    world.run(conn, None)
-    assert cycles.calls == [(0, 120), (2 * HOUR, 120), (4 * HOUR, 120)]
-    assert world.out[0].startswith("2h마다")
-
-
-def test_option_wins_and_is_not_saved(conn, cycles):
-    """§8.2 7번: `--interval 30m`으로 끝낸 뒤 다시 실행하면 저장한 2시간이 적용된다."""
-    set_setting(conn, "interval.default", "120")
-    cycles.start(45 * MIN).run(conn, 30)
-    assert cycles.times() == [0, 30 * MIN]
-    assert get_setting(conn, "interval.default") == "120"
-    cycles.calls.clear()
-    cycles.start(3 * HOUR).run(conn, None)
-    assert cycles.calls == [(0, 120), (2 * HOUR, 120)]
-
-
-@pytest.mark.parametrize("saved", [None, "0", "abc"])
-def test_no_interval_points_to_init(conn, cycles, saved):
-    if saved is not None:
-        set_setting(conn, "interval.default", saved)
-    world = cycles.start(0)
-    assert world.run(conn, None) == 1
-    assert cycles.calls == []
-    assert len(world.out) == 1 and "expandra init" in world.out[0]
+def test_next_time_is_not_shown_early(conn, cycles):
+    """화면은 분까지만 보이므로 올려서 보인다."""
+    world = cycles.start(60)
+    world.wall += 42
+    world.run(conn, 30)
+    assert f"다음 수집: {local(START + 31 * MIN)}" in world.out
 
 
 # --- 기다리는 시간 ---
@@ -267,7 +224,7 @@ def test_locked_cycle_is_skipped(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "now_utc", lambda: utc(world.wall))
     held = lock.acquire(tmp_path / "expandra.db")
     world.events = [(10 * MIN, held.release)]
-    assert world.run(conn, 60) == 0
+    world.run(conn, 60)
     assert sum("건너뜁니다" in line for line in world.out) == 1
     runs = conn.execute("SELECT started_at FROM sync_run").fetchall()
     assert [r[0] for r in runs] == [utc(START + HOUR)]
@@ -288,8 +245,8 @@ def test_db_and_lock_errors_stop_the_loop(conn, cycles, error):
 
 def test_ctrl_c_while_waiting_ends_cleanly(conn, cycles):
     world = cycles.start(60)
-    assert world.run(conn, 30) == 0
-    assert world.out[-1] == TEXTS["collect.watch.stopped"]
+    world.run(conn, 30)
+    assert world.out[-1] == STOPPED
 
 
 def test_ctrl_c_while_collecting_closes_the_run_and_the_lock(
@@ -300,9 +257,9 @@ def test_ctrl_c_while_collecting_closes_the_run_and_the_lock(
 
     monkeypatch.setattr(watch.arxiv, "search", stop)
     world = World(0)
-    assert world.run(conn, 30) == 0
+    world.run(conn, 30)
     assert world.naps == []
-    assert world.out[-1] == TEXTS["collect.watch.stopped"]
+    assert world.out[-1] == STOPPED
     row = conn.execute("SELECT status, finished_at FROM sync_run").fetchone()
     assert row["status"] == "partial" and row["finished_at"]
     held = lock.acquire(tmp_path / "expandra.db")
@@ -353,7 +310,7 @@ def test_result_and_alerts_of_the_cycle_are_shown(conn, cycles):
         "  새 버전: ko-asr v1.1.0 (ID 7)",
         "    https://github.com/o/ko-asr",
         f"다음 수집: {local(START + 30 * MIN)}",
-        TEXTS["collect.watch.stopped"],
+        STOPPED,
     ]
 
 
@@ -382,11 +339,10 @@ def test_problems_show_resume_time_and_kept_data(conn):
         "수집에서 이어서 합니다.",
         f"Hugging Face: 호출 한도 때문에 건너뜁니다. {local(START + HOUR)}부터 다시 "
         "수집할 수 있습니다.",
-        f"  마지막 성공: {local(START - HOUR)}. 저장된 자료 0건은 그대로 볼 수 있습니다.",
+        f"  마지막 성공: {local(START - HOUR)}. 저장된 자료가 없습니다.",
         "arXiv: 수집하지 못했습니다. (arxiv: \\[bold]HTTP 500)",
-        "  마지막 성공: 없음. 저장된 자료 0건은 그대로 볼 수 있습니다.",
-        "Hacker News: 1건 저장. 일부를 받지 못해 다음 수집에서 다시 시도합니다. "
-        "(hackernews: HTTP 503)",
+        "  마지막 성공: 없음. 저장된 자료가 없습니다.",
+        "Hacker News: 1건 저장. 일부는 받지 못했습니다. (hackernews: HTTP 503)",
         "일부만 수집했습니다. 5건을 저장했습니다.",
     ]
 

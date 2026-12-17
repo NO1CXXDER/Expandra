@@ -18,67 +18,54 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from expandra.common.text import for_terminal
-from expandra.common.timeutil import parse_utc
+from expandra.common.limits import SOURCES
+from expandra.common.timeutil import format_utc
 from expandra.i18n import t
 from expandra.monitor.alerts import alert_lines, load_alerts
-from expandra.monitor.watch import _saved_interval, run_cycle
+from expandra.monitor.screen import local_time, source_lines
+from expandra.monitor.watch import SourceReport, last_run_id, limit_error, run_cycle
 
 # 한 번에 자는 최대 시간(초). 절전에서 깨어나거나 시계가 바뀐 것을 이 안에 알아챈다.
 _NAP_SEC = 30.0
 # 시계가 이만큼(초)까지 돌아간 것은 자동 시각 맞춤으로 보고 무시한다.
 _CLOCK_SLACK_SEC = 60.0
 
-# 한도에 걸린 출처의 `sync_run.errors`에 들어 있는 글(`watch.py`가 적는다)
-_LIMITED = "rate limited until"
-
-_NAMES = {
-    "github": "GitHub",
-    "huggingface": "Hugging Face",
-    "arxiv": "arXiv",
-    "hackernews": "Hacker News",
-}
-
 
 def watch_loop(
     conn: sqlite3.Connection,
-    interval_min: int | None,
+    interval_min: int,
     echo: Callable[[str], None],
     *,
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
-) -> int:
-    """주기마다 수집하고 종료 코드를 돌려준다. Ctrl+C로 끝내면 0, 주기가 없으면 1이다.
-
-    `interval_min`이 None이면 저장한 주기를 쓴다. 값이 있으면 이번 실행에만 쓰고 저장하지 않는다.
-    주기는 시작할 때 한 번 정한다. `echo`는 Rich 마크업인 글 한 줄을 출력한다.
+) -> None:
+    """Ctrl+C를 누를 때까지 주기마다 수집한다. `echo`는 Rich 마크업인 글 한 줄을 출력한다.
 
     다른 수집이 잠금을 잡고 있으면 그 주기만 건너뛴다. DB 오류(`sqlite3.Error`)와 잠금을 쓸 수
     없는 오류(`OSError`)는 그대로 던진다. CLI가 종료 코드 2로 끝낸다(`cli.run`).
     """
-    if interval_min is None:
-        interval_min = _saved_interval(conn)
-    if interval_min is None:
-        echo(t("collect.watch.no_interval"))
-        return 1
+    before = None  # 수집하는 동안만 있다. 그 전의 마지막 실행 ID
     try:
         echo(t("collect.watch.started", interval=_interval_text(interval_min)))
         while True:
             started = clock()
             echo(t("collect.watch.collecting", time=_local(started)))
+            before = last_run_id(conn)
             run_id = run_cycle(conn, interval_min)
             if run_id is None:
                 echo(t("collect.watch.locked"))
             else:
                 for line in run_lines(conn, run_id):
                     echo(line)
-                for line in alert_lines(load_alerts(conn, run_id)):
-                    echo(line)
+            # 출력하다 멈추면 알림을 한 번 더 보인다. 못 보고 놓치는 것보다 낫다.
+            before = None
             _wait(started, interval_min * 60, echo, clock, sleep)
     except KeyboardInterrupt:
         # 수집 도중이었으면 `run_cycle()`이 기록을 마무리하고 잠금을 푼 뒤다.
+        if before is not None:
+            for line in interrupted_lines(conn, before):
+                echo(line)
         echo(t("collect.watch.stopped"))
-        return 0
 
 
 def _wait(
@@ -92,68 +79,58 @@ def _wait(
     until = started + interval_sec
     now = clock()
     if started - _CLOCK_SLACK_SEC <= now < until:
-        echo(t("collect.watch.next", time=_local(until)))
+        echo(t("collect.watch.next", time=_local(until, round_up=True)))
     while started - _CLOCK_SLACK_SEC <= now < until:
         sleep(min(until - now, _NAP_SEC))
         now = clock()
 
 
 def run_lines(conn: sqlite3.Connection, run_id: int) -> list[str]:
-    """실행 하나의 결과. 다 받지 못한 출처는 재개 시각이나 마지막 성공과 기존 자료도 보인다(§3.1)."""
+    """실행 하나의 결과와 알림. `run_cycle()`은 실행 ID만 돌려주므로 DB의 기록에서 읽는다."""
     run = conn.execute("SELECT * FROM sync_run WHERE id = ?", (run_id,)).fetchone()
     counts, errors = json.loads(run["counts"]), json.loads(run["errors"])
     lines = []
-    for source, name in _NAMES.items():
-        if source in errors:
-            lines += _problem_lines(conn, source, counts.get(source), errors[source])
-        elif source in counts:
-            lines.append(t("collect.sync.source_ok", source=name, count=counts[source]))
-        else:
-            # 기록이 없으면 부르지 않은 것이다. 이번 주기에 할 일이 없었다는 것을 보인다.
-            today = source == "arxiv" and _succeeded_on(conn, source, run["started_at"])
-            key = "source_today" if today else "source_not_due"
-            lines.append(t(f"collect.sync.{key}", source=name))
+    for source in SOURCES:
+        report = _source_report(
+            conn, source, run["started_at"], counts.get(source), errors.get(source)
+        )
+        lines += source_lines(conn, report)
     lines.append(t(f"collect.watch.done_{run['status']}", count=sum(counts.values())))
-    return lines
+    return lines + alert_lines(load_alerts(conn, run_id))
 
 
-def _succeeded_on(conn: sqlite3.Connection, source: str, at: str) -> bool:
-    """마지막 성공이 `at`과 같은 UTC 날짜인가. arXiv는 그날의 결과를 다시 쓴다(§3.1)."""
+def interrupted_lines(conn: sqlite3.Connection, before: int) -> list[str]:
+    """수집 도중 멈춘 실행의 알림. 다음 실행에서는 다시 나오지 않으므로 멈출 때 보인다.
+
+    `before`는 수집하기 전의 마지막 실행 ID다. 실행을 기록하기 전에 멈췄으면 보일 것이 없다.
+    """
+    run_id = last_run_id(conn)
+    return alert_lines(load_alerts(conn, run_id)) if run_id > before else []
+
+
+def _source_report(
+    conn: sqlite3.Connection,
+    source: str,
+    started_at: str,
+    saved: int | None,
+    error: str | None,
+) -> SourceReport:
+    """`sync_run`과 `source_state`의 기록에서 출처 하나의 결과를 되살린다."""
     row = conn.execute(
-        "SELECT last_success_at FROM source_state WHERE source = ?", (source,)
-    ).fetchone()
-    return row is not None and (row[0] or "")[:10] == at[:10]
-
-
-def _problem_lines(
-    conn: sqlite3.Connection, source: str, saved: int | None, error: str
-) -> list[str]:
-    state = conn.execute(
         "SELECT last_success_at, resume_at FROM source_state WHERE source = ?",
         (source,),
     ).fetchone()
-    last, resume = (None, None) if state is None else tuple(state)
-    limited = _LIMITED in error
-    values = {
-        "source": _NAMES[source],
-        "count": saved,
-        "resume": _local_utc(resume),
-        "error": for_terminal(error),
-    }
+    last, resume = (None, None) if row is None else tuple(row)
+    limited = error is not None and limit_error(source, "") in error
     if saved is not None:
-        key = "source_partial" if limited else "source_partial_error"
-        return [t(f"collect.sync.{key}", **values)]
-    kept = conn.execute(
-        "SELECT count(*) FROM item WHERE source = ?", (source,)
-    ).fetchone()[0]
-    key = "source_waiting" if limited else "source_failed"
-    return [
-        t(f"collect.sync.{key}", **values),
-        t("collect.sync.kept", last=_local_utc(last), count=kept),
-    ]
-
-
-# --- 화면 표시 ------------------------------------------------------------------
+        state = "ok" if error is None else "partial"
+    elif error is not None:
+        state = "waiting" if limited else "failed"
+    else:
+        # 기록이 없으면 부르지 않은 것이다. arXiv는 같은 UTC 날짜의 결과를 다시 쓴다(§3.1).
+        same_day = last is not None and last[:10] == started_at[:10]
+        state = "today" if source == "arxiv" and same_day else "not_due"
+    return SourceReport(source, state, saved or 0, error, resume, last, limited)
 
 
 def _interval_text(minutes: int) -> str:
@@ -161,11 +138,6 @@ def _interval_text(minutes: int) -> str:
     return f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
 
 
-def _local(timestamp: float) -> str:
-    """현지 시각(협업 문서 §4.1의 5번)."""
-    return f"{datetime.fromtimestamp(timestamp, UTC).astimezone():%Y-%m-%d %H:%M}"
-
-
-def _local_utc(at: str | None) -> str:
-    when = parse_utc(at) if at else None
-    return t("collect.sync.never") if when is None else _local(when.timestamp())
+def _local(timestamp: float, *, round_up: bool = False) -> str:
+    at = format_utc(datetime.fromtimestamp(timestamp, UTC))
+    return local_time(at, round_up=round_up)

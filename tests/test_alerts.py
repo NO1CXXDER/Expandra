@@ -11,7 +11,6 @@ import sqlite3
 import pytest
 from rich.console import Console
 
-from expandra import i18n
 from expandra.collect import Candidate, Detail, Document
 from expandra.monitor import alerts
 from expandra.monitor.alerts import Alert, alert_lines, load_alerts, record_alerts
@@ -22,19 +21,10 @@ from expandra.store.db import connect
 NOW = "2026-12-18T03:00:00Z"
 BEFORE = "2026-12-17T03:00:00Z"
 
-# 2단계에서 i18n/ko/collect.json으로 옮긴다.
-TEXTS = {
-    "collect.alert.title": "알림 {count}건",
-    "collect.alert.new_tech": "새 기술: {name} (ID {id})",
-    "collect.alert.new_version": "새 버전: {name} {tag} (ID {id})",
-}
-
 
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
     monkeypatch.setenv("EXPANDRA_NOW", NOW)
-    for key, text in TEXTS.items():
-        monkeypatch.setitem(i18n._strings("ko"), key, text)
 
 
 @pytest.fixture

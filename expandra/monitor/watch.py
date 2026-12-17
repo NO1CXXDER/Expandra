@@ -6,8 +6,10 @@
 출처마다 네트워크에서 모두 받은 뒤, 항목과 출처 상태를 한 트랜잭션으로 저장한다. 한 출처가
 실패해도 나머지는 계속하고, 실패한 출처의 자료는 쓰지 않는다.
 
-아직 없는 것(12/19): 기존 관심 항목의 지표 순환 갱신과 알림. 알림에 쓸 새 기술과 새 버전은
-`RunReport`에 담아 돌려준다.
+모두 저장한 뒤 새 기술과 새 버전의 알림을 `alert`에 적는다(`alerts.py`). 화면에는 부르는 쪽이
+`load_alerts()`로 읽어 보인다.
+
+아직 없는 것(12/19): 기존 관심 항목의 지표 순환 갱신.
 """
 
 import contextlib
@@ -33,6 +35,7 @@ from expandra.collect import (
 from expandra.collect.http import SourceClient, SourceError
 from expandra.common.limits import SOURCES
 from expandra.common.timeutil import now_utc, parse_utc
+from expandra.monitor.alerts import record_alerts
 from expandra.recommend.profile import search_terms
 from expandra.refine.merge import SaveResult, current_tech_id, save_items
 from expandra.store import lock
@@ -131,20 +134,31 @@ def run_cycle(conn: sqlite3.Connection, interval_min: int | None = None) -> int 
     종료 코드 2로 끝낸다(`cli.run`). 잡은 잠금은 오류가 나도 푼다.
     """
     if interval_min is None:
-        interval_min = _saved_interval(conn)
+        interval_min = saved_interval(conn)
     report = _locked_run(conn, interval_min, None)
     return None if report is None else report.run_id
 
 
-def _saved_interval(conn: sqlite3.Connection) -> int | None:
+def saved_interval(conn: sqlite3.Connection) -> int | None:
     """설정 `interval.default`(분). 없거나 잘못됐으면 None."""
     value = get_setting(conn, "interval.default").strip()
     if not value:
         return None
-    if not re.fullmatch(r"0*[1-9][0-9]{0,6}", value):
+    # `parse_interval()`의 최댓값(999999h)이 8자리다.
+    if not re.fullmatch(r"0*[1-9][0-9]{0,7}", value):
         log.warning("저장된 탐색 주기를 읽지 못했습니다.")
         return None
     return int(value)
+
+
+def last_run_id(conn: sqlite3.Connection) -> int:
+    """마지막 실행의 ID. 없으면 0. 멈춘 실행의 알림을 찾을 때 쓴다."""
+    return conn.execute("SELECT coalesce(max(id), 0) FROM sync_run").fetchone()[0]
+
+
+def limit_error(source: str, resume_at: str) -> str:
+    """한도에 걸린 출처의 `sync_run.errors`에 적는 글. `loop.py`가 이것으로 한도를 알아본다."""
+    return f"{source}: rate limited until {resume_at}"
 
 
 # --- 실행 하나 ------------------------------------------------------------------
@@ -201,11 +215,25 @@ def _run(
             if progress is not None:
                 progress(source, report)
         status = _run_status(reports)
+        _finish(conn, run_id, status, reports)
     except BaseException:
         # Ctrl+C나 DB 오류. 이미 저장한 출처는 남아 있다.
         _finish_interrupted(conn, run_id, reports)
         raise
-    _finish(conn, run_id, status, reports)
+    report = _run_report(conn, run_id, status, reports)
+    try:
+        record_alerts(conn, report)
+    except KeyboardInterrupt:
+        # 적던 것은 되돌아갔다. 다음 실행에서는 새것이 아니므로 다시 적고 멈춘다.
+        with contextlib.suppress(sqlite3.Error):
+            record_alerts(conn, report)
+        raise
+    return report
+
+
+def _run_report(
+    conn: sqlite3.Connection, run_id: int, status: str, reports: list[SourceReport]
+) -> RunReport:
     return RunReport(
         run_id,
         status,
@@ -251,9 +279,12 @@ def _finish(
 def _finish_interrupted(
     conn: sqlite3.Connection, run_id: int, reports: list[SourceReport]
 ) -> None:
+    """멈춘 실행을 기록한다. 먼저 저장한 출처의 알림도 적는다. 다음 실행에서는 새것이 아니다."""
     saved = any(report.state in ("ok", "partial") for report in reports)
+    status = "partial" if saved else "failed"
     try:
-        _finish(conn, run_id, "partial" if saved else "failed", reports)
+        _finish(conn, run_id, status, reports)
+        record_alerts(conn, _run_report(conn, run_id, status, reports))
     except sqlite3.Error:
         pass  # 원래 오류를 알리는 것이 먼저다. 남은 기록은 다음 실행이 정리한다.
 
@@ -275,7 +306,7 @@ def _collect_source(
     now = parse_utc(started_at)
     resume = _time(state.resume_at)
     if resume is not None and now < resume:
-        error = f"{source}: rate limited until {state.resume_at}"
+        error = limit_error(source, state.resume_at)
         return SourceReport(
             source, "waiting", 0, error, state.resume_at, last_success_at=last
         )
@@ -323,7 +354,7 @@ def _collect_source(
     deferred_until = _latest(found.resume_at, detail.resume_at)
     problems = [found.error, detail.error]
     if deferred_until is not None:
-        problems.append(f"{source}: rate limited until {deferred_until}")
+        problems.append(limit_error(source, deferred_until))
     error = "; ".join(p for p in problems if p) or None
     if error is None:
         outcome = "ok"
