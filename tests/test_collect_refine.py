@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from expandra.collect import http
@@ -28,6 +30,26 @@ def test_safe_query_rejects_user_name(monkeypatch):
     assert safe_query("jdoe llm") is None
     assert safe_query("JDOE") is None
     assert safe_query("jdoex llm") == "jdoex llm"
+
+
+@pytest.mark.parametrize("name", ["xy", "q"])
+def test_safe_query_rejects_short_user_name(monkeypatch, name):
+    # PR #2 리뷰 2번(§5.1): 1~2자 이름도 독립된 단어로 들어가면 막고,
+    # 다른 단어의 일부이면 통과시킨다. 계정 이름과 홈 폴더 이름을 모두 짧게 둔다.
+    monkeypatch.setattr(http.getpass, "getuser", lambda: name)
+    monkeypatch.setattr(http.Path, "home", classmethod(lambda cls: Path("home") / name))
+    assert safe_query(f"{name} llm") is None
+    assert safe_query(f"llm {name}") is None
+    assert safe_query(name.upper()) is None
+    assert safe_query(f"{name}lophone llm") == f"{name}lophone llm"
+    assert safe_query(f"llm a{name}") == f"llm a{name}"
+
+
+def test_safe_query_checks_home_folder_name_separately(monkeypatch):
+    monkeypatch.setattr(http.getpass, "getuser", lambda: "someone")
+    monkeypatch.setattr(http.Path, "home", classmethod(lambda cls: Path("home") / "Zq"))
+    assert safe_query("zq agents") is None
+    assert safe_query("zqa agents") == "zqa agents"
 
 
 @pytest.mark.parametrize(

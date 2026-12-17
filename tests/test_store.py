@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from expandra.store import db
 from expandra.store.db import (
     SCHEMA_VERSION,
     SchemaVersionError,
@@ -112,6 +113,95 @@ def test_set_setting_inside_caller_transaction_follows_caller():
         assert get_setting(conn, "interval.default") == "30"
     finally:
         conn.close()
+
+
+def test_set_setting_unknown_key_is_not_stored(caplog):
+    # PR #2 리뷰 4번(§4.3, §5.1): 목록에 없는 키는 경고만 남기고 저장하지 않는다.
+    conn = connect()
+    try:
+        with caplog.at_level("WARNING"):
+            set_setting(conn, "github.token", "x")
+        assert caplog.records
+        count = conn.execute(
+            "SELECT count(*) FROM settings WHERE key = 'github.token'"
+        ).fetchone()[0]
+        assert count == 0
+        assert not conn.in_transaction
+    finally:
+        conn.close()
+
+
+def test_set_setting_rolls_back_with_caller_begin():
+    # 여러 값을 함께 저장하는 쪽(init)은 BEGIN으로 먼저 열면 설정도 함께 되돌릴 수 있다.
+    conn = connect()
+    try:
+        conn.execute("BEGIN")
+        set_setting(conn, "lang", "en")
+        set_setting(conn, "interval.default", "30")
+        conn.rollback()
+        assert get_setting(conn, "lang") == "ko"
+        assert get_setting(conn, "interval.default") == ""
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("version", [2, 0])
+def test_rejected_db_keeps_its_journal_mode(tmp_path, version):
+    # PR #2 권고(기존 DB 보호): 버전이 맞지 않아 거절한 DB의 저널 모드를 바꾸지 않는다.
+    path = tmp_path / "other.db"
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {version}")
+    raw.execute("CREATE TABLE something (x)")
+    raw.commit()
+    raw.close()
+    with pytest.raises(SchemaVersionError):
+        connect(path)
+    raw = sqlite3.connect(path)
+    try:
+        assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    finally:
+        raw.close()
+
+
+def test_enable_wal_retries_when_locked(monkeypatch):
+    # 여러 프로세스가 새 DB를 동시에 열 때 잠깐 나는 'database is locked'는 다시 시도한다.
+    class FakeConn:
+        def __init__(self, failures, code=sqlite3.SQLITE_BUSY):
+            self.failures = failures
+            self.code = code
+            self.calls = 0
+
+        def execute(self, sql):
+            self.calls += 1
+            if self.calls <= self.failures:
+                exc = sqlite3.OperationalError("database is locked")
+                exc.sqlite_errorcode = self.code
+                raise exc
+
+    monkeypatch.setattr(db.time, "sleep", lambda sec: None)
+    attempts = len(db._WAL_RETRY_SEC) + 1
+
+    conn = FakeConn(failures=2)
+    db._enable_wal(conn)
+    assert conn.calls == 3
+
+    conn = FakeConn(failures=attempts)
+    with pytest.raises(sqlite3.OperationalError):
+        db._enable_wal(conn)
+    assert conn.calls == attempts
+
+    # 잠금이 아닌 오류는 다시 시도해도 같으므로 바로 던진다.
+    conn = FakeConn(failures=1, code=sqlite3.SQLITE_READONLY)
+    with pytest.raises(sqlite3.OperationalError):
+        db._enable_wal(conn)
+    assert conn.calls == 1
+
+    # busy_timeout만큼 이미 기다렸으면 다시 기다리지 않는다.
+    monkeypatch.setattr(db, "_WAL_GIVE_UP_SEC", -1.0)
+    conn = FakeConn(failures=1)
+    with pytest.raises(sqlite3.OperationalError):
+        db._enable_wal(conn)
+    assert conn.calls == 1
 
 
 def test_schema_sql_matches_collaboration_doc():

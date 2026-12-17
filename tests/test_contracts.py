@@ -1,7 +1,10 @@
 """공유 약속(협업 문서 §4.4)의 이름 · 입출력 · 빈 구현을 확인한다."""
 
 import json
+import sqlite3
 from importlib.resources import files
+
+import pytest
 
 from expandra import i18n
 from expandra.data.fields import load_fields
@@ -81,6 +84,38 @@ def test_run_cycle_records_run_and_respects_lock(tmp_path):
             assert run_cycle(conn, interval_min=30) is None
         finally:
             held.release()
+    finally:
+        conn.close()
+
+
+def test_run_cycle_db_error_raises_and_releases_lock(tmp_path, caplog):
+    # PR #2 리뷰 3번: DB 오류는 잠금 경합(None)과 구분된다. 경고를 남기고 sqlite3.Error를
+    # 던지며, 잡은 잠금은 푼다. CLI는 이 오류를 종료 코드 2로 끝낸다(test_cli).
+    conn = connect()
+    try:
+        conn.execute("PRAGMA query_only = ON")  # 읽기 전용 DB와 같은 쓰기 실패
+        with caplog.at_level("WARNING"), pytest.raises(sqlite3.OperationalError):
+            run_cycle(conn)
+        assert any("실행하지 못했습니다" in r.getMessage() for r in caplog.records)
+    finally:
+        conn.close()
+    assert not lock.lock_path(tmp_path / "expandra.db").exists()
+    held = lock.acquire(tmp_path / "expandra.db")
+    assert held is not None
+    held.release()
+
+
+def test_run_cycle_lock_failure_raises_and_warns(monkeypatch, caplog):
+    # 잠금 파일을 만들 수 없는 것은 '다른 수집 실행 중'(None)이 아니라 오류다.
+    def deny(db_file):
+        raise PermissionError("read-only folder")
+
+    monkeypatch.setattr(lock, "acquire", deny)
+    conn = connect()
+    try:
+        with caplog.at_level("WARNING"), pytest.raises(PermissionError):
+            run_cycle(conn)
+        assert any("실행하지 못했습니다" in r.getMessage() for r in caplog.records)
     finally:
         conn.close()
 

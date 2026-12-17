@@ -24,14 +24,16 @@ def _personal_strings() -> set[str]:
         names.add(Path.home().name)
     except Exception:
         pass
-    return {n.lower() for n in names if n and len(n) >= 3}
+    # 길이와 관계없이 모두 검사한다. 1~2자 이름도 독립된 단어로 들어가면 막는다.
+    return {n.strip().lower() for n in names if n and n.strip()}
 
 
 def safe_query(text: str) -> str | None:
     """외부로 보낼 검색어를 검사한다(협업 문서 §5.1). 통과하지 못하면 None.
 
     통과 조건: 영문 · 숫자 · 공백 · `-` · `.`만 쓰고, 50자 이하이고,
-    사용자 이름이나 홈 폴더 이름이 들어 있지 않다. 경로(`/`, `\\`, `~`, `C:`)와
+    사용자 이름이나 홈 폴더 이름이 독립된 단어로 들어 있지 않다(길이와 관계없이 검사하고,
+    `xylophone` 속의 `xy`처럼 다른 단어의 일부이면 통과). 경로(`/`, `\\`, `~`, `C:`)와
     이메일(`@`)은 허용 문자 검사에서 걸린다.
     """
     if not isinstance(text, str):

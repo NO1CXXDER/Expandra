@@ -19,6 +19,7 @@ build/
 *.sqlite*
 .expandra/
 sync.lock
+sync.lock.guard
 *.log
 
 # 모델 / models

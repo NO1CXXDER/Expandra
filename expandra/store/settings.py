@@ -36,11 +36,16 @@ _UPSERT = (
 def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
     """설정 값을 저장한다. 실패하면 경고를 남긴다(협업 문서 §4.1의 2번).
 
-    부르는 쪽의 트랜잭션이 열려 있으면 그 안에서 쓰기만 하고, 커밋은 부르는 쪽이 한다.
-    열려 있지 않으면 바로 커밋한다.
+    - §4.3에 없는 키는 경고만 남기고 저장하지 않는다.
+    - 부르는 쪽의 트랜잭션이 열려 있으면 그 안에서 쓰기만 하고, 커밋은 부르는 쪽이 한다.
+      열려 있지 않으면 바로 커밋한다.
+    - 여러 값을 함께 저장하거나 함께 되돌리려면 부르는 쪽이 `conn.execute("BEGIN")`으로
+      트랜잭션을 먼저 연다. `with conn:`만으로는 첫 쓰기 전까지 트랜잭션이 열리지 않아,
+      첫 쓰기가 이 함수이면 여기서 바로 커밋된다.
     """
     if key not in DEFAULTS:
-        log.warning("협업 문서 §4.3에 없는 설정 키입니다: %s", key)
+        log.warning("협업 문서 §4.3에 없는 설정 키라 저장하지 않습니다: %s", key)
+        return
     try:
         if conn.in_transaction:
             conn.execute(_UPSERT, (key, value))

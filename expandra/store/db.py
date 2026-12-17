@@ -2,10 +2,15 @@
 
 import os
 import sqlite3
+import time
 from importlib.resources import files
 from pathlib import Path
 
 SCHEMA_VERSION = 1
+
+# WAL로 바꾸다 잠금에 걸렸을 때 다시 시도하는 간격과, 다시 시도를 그만두는 시간(초)
+_WAL_RETRY_SEC = (0.05, 0.1, 0.2, 0.4)
+_WAL_GIVE_UP_SEC = 2.0
 
 
 class SchemaVersionError(RuntimeError):
@@ -68,6 +73,26 @@ def _create_schema(conn: sqlite3.Connection, target: Path) -> int:
     return version
 
 
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """WAL 모드로 바꾼다.
+
+    여러 프로세스가 새 DB를 동시에 처음 열면 busy_timeout과 관계없이 바로 'database is locked'가
+    날 수 있다. 이때만 짧게 몇 번 다시 시도한다. busy_timeout만큼 이미 기다렸거나 잠금이 아닌
+    오류(읽기 전용 등)면 바로 던진다.
+    """
+    give_up_at = time.monotonic() + _WAL_GIVE_UP_SEC
+    for delay in (*_WAL_RETRY_SEC, None):
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            busy = code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+            if delay is None or not busy or time.monotonic() > give_up_at:
+                raise
+            time.sleep(delay)
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     """path가 없으면 환경 변수 EXPANDRA_DB, 그것도 없으면 ~/.expandra/expandra.db(폴더가 없으면 만든다).
 
@@ -80,7 +105,6 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
         version = _user_version(conn)
         if version == 0:
@@ -89,6 +113,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
             raise SchemaVersionError(
                 f"{target}: DB 스키마 버전 {version}, 필요한 버전 {SCHEMA_VERSION}"
             )
+        # 저널 모드는 파일에 남는 설정이다. 버전이 맞는 것을 확인한 뒤에만 바꾼다.
+        _enable_wal(conn)
     except BaseException:
         conn.close()
         raise
