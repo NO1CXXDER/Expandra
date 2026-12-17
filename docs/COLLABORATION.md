@@ -181,9 +181,9 @@ tests/
   - Ctrl+C로 끝낸다.
 - **동시 실행 막기**(`store/lock.py`): 수집은 DB 파일 옆 `sync.lock`을 잡고 한다. 잠금 파일에는 PID와 시작 시각을 적는다.
   - 이미 잠겨 있으면 `sync`는 "다른 수집이 실행 중"을 보이고 종료 코드 1로 끝나고, `watch`는 그 주기를 건너뛴다.
-  - 잠금 파일의 PID가 살아 있지 않으면(psutil로 확인) 지우고 진행한다.
-  - 잠금 확인, 오래된 잠금 정리, 새 잠금 생성은 DB 파일 옆 `sync.lock.guard`에 건 OS 파일 잠금 안에서 한 번에 한다(Windows `msvcrt`, macOS · Linux `fcntl`). 한쪽이 오래된 잠금을 확인한 직후 다른 쪽이 새 잠금을 잡았을 때, 먼저 확인한 쪽이 그 새 잠금을 지우지 않게 하기 위해서다. OS 잠금은 프로세스가 끝나면 풀리므로 남지 않는다.
-  - 잠금 파일을 만들 수 없거나(폴더 권한 등) DB에 쓰지 못하면 잠금 경합이 아니라 오류다. `sync`와 `watch` 모두 종료 코드 2로 끝난다.
+  - 잠금 자체는 DB 파일 옆 `sync.lock.guard`에 건 OS 파일 잠금이고(Windows `msvcrt`, macOS · Linux `fcntl`), 수집이 끝날 때까지 쥔다. OS 잠금은 프로세스가 끝나면 풀리므로, 죽은 프로세스의 잠금이 남지 않고 PID가 살아 있는지 확인해 지울 필요가 없다. 오래된 잠금을 지우다가 다른 쪽이 방금 잡은 잠금까지 지우는 경합도 생기지 않는다.
+  - `sync.lock`은 누가 언제 잡았는지 적는 안내 파일이다. 남아 있으면 다음 수집이 덮어쓴다. `sync.lock.guard`는 지우지 않는다.
+  - 잠금을 쓸 수 없거나(폴더 권한 등) DB에 쓰지 못하면 잠금 경합이 아니라 오류다. `sync`와 `watch` 모두 종료 코드 2로 끝난다.
 - **알림**: 수집이 끝나면 새 기술(이번 실행에서 처음 생긴 기술)과 새 버전(위 조건을 만족하는 새 릴리스 태그)을 찾는다. 이것을 `filter_relevant`로 걸러 터미널에 보이고 `alert`에 기록한다.
 - 출처별로, 그 출처의 이전 성공 기록(`source_state.last_success_at`)이 없으면 그 출처에서 생긴 새 기술은 알리지 않는다. 처음 수집할 때는 모든 것이 새것이기 때문이다. 첫 실행에서 실패한 출처도, 나중에 처음 성공할 때 같은 규칙을 따른다.
 
@@ -559,7 +559,7 @@ def normalize_url(url: str) -> str | None: ...  # §3.1 공식 링크 정규화.
 def run_cycle(conn, interval_min: int | None = None) -> int | None: ...
     # 주기가 된 출처를 수집 · 갱신 · 알림하고 sync_run id를 돌려준다.
     # interval_min이 None이면 interval.default를 읽고, 값이 있으면 이번 실행에만 사용한다. 다른 수집이 잠금을 잡고 있으면 None
-    # None은 잠금 경합에만 쓴다. DB 오류(sqlite3.Error)와 잠금 파일을 만들 수 없는 오류(OSError)는
+    # None은 잠금 경합에만 쓴다. DB 오류(sqlite3.Error)와 잠금을 쓸 수 없는 오류(OSError)는
     # 경고를 남기고 그대로 던진다(§4.1의 2번). 잡은 잠금은 오류가 나도 푼다.
 
 # expandra/data/fields.py — B (A가 HN 관련성에 쓴다)
@@ -904,7 +904,7 @@ git merge origin/main
   - OS 파일: `.DS_Store`, `Thumbs.db`, `desktop.ini`
   - Python: `__pycache__/`, `.venv/`, `.pytest_cache/`, `.ruff_cache/`
   - 비밀값: `.env`
-  - 데이터: `*.db`, `*.sqlite*`, `.expandra/`, `sync.lock`, `*.log`
+  - 데이터: `*.db`, `*.sqlite*`, `.expandra/`, `sync.lock`, `sync.lock.guard`, `*.log`
   - 모델: `*.gguf`
   - 미디어 · 압축: `*.mp4`, `*.mov`, `*.zip`
 - 의존성 잠금 파일 `uv.lock`은 커밋한다.
