@@ -4,6 +4,7 @@
   "collect.cli.not_ready": "This command is not implemented yet: {command}",
   "collect.cli.bad_lang": "Display language must be ko or en: {value}",
   "collect.cli.schema_error": "Cannot use the database. {error}",
+  "collect.cli.db_path_error": "Rename the database file, then point EXPANDRA_DB at it. {error}",
   "collect.cli.db_error": "Database error: {error}",
   "collect.cli.unexpected_error": "Unexpected error: {error}",
   "collect.sync.help": "Collect new technologies from the four sources once.",

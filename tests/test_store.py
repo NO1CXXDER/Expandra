@@ -163,6 +163,48 @@ def test_rejected_db_keeps_its_journal_mode(tmp_path, version):
         raw.close()
 
 
+def _save_together(conn, values) -> bool:
+    """set_setting() 설명에 적은 일괄 저장 방법."""
+    conn.execute("BEGIN")
+    for key, value in values.items():
+        set_setting(conn, key, value)
+        if not conn.in_transaction or get_setting(conn, key) != value:
+            conn.rollback()
+            return False
+    conn.commit()
+    return True
+
+
+@pytest.mark.parametrize(
+    ("action", "interval"),
+    # 마지막은 실패한 쓰기의 새 값이 이전 값과 같아, 다시 읽어도 실패를 알 수 없는 경우다.
+    [("ABORT", "120"), ("ROLLBACK", "120"), ("ROLLBACK", "60")],
+)
+def test_settings_saved_together_or_not_at_all(action, interval):
+    # 두 번째 쓰기가 실패하면 앞뒤 설정이 모두 이전 값으로 남는다. ROLLBACK은 SQLite가 트랜잭션을
+    # 스스로 되돌리는 경우(디스크 부족 등)를 흉내 낸다.
+    before = {"lang": "ko", "interval.default": "60", "model.path": "old.gguf"}
+    after = {"lang": "en", "interval.default": interval, "model.path": "new.gguf"}
+    conn = connect()
+    try:
+        assert _save_together(conn, before)
+        conn.execute(
+            "CREATE TEMP TRIGGER fail_interval BEFORE INSERT ON main.settings "
+            "WHEN NEW.key = 'interval.default' "
+            f"BEGIN SELECT RAISE({action}, 'boom'); END"
+        )
+        assert not _save_together(conn, after)
+    finally:
+        conn.close()
+    conn = connect()
+    try:
+        assert {key: get_setting(conn, key) for key in before} == before
+        assert _save_together(conn, after)
+        assert {key: get_setting(conn, key) for key in after} == after
+    finally:
+        conn.close()
+
+
 def test_enable_wal_retries_when_locked(monkeypatch):
     # 여러 프로세스가 새 DB를 동시에 열 때 잠깐 나는 'database is locked'는 다시 시도한다.
     class FakeConn:

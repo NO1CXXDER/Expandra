@@ -4,6 +4,7 @@
   "collect.cli.not_ready": "아직 구현되지 않은 명령입니다: {command}",
   "collect.cli.bad_lang": "화면 언어는 ko 또는 en입니다: {value}",
   "collect.cli.schema_error": "DB를 쓸 수 없습니다. {error}",
+  "collect.cli.db_path_error": "DB 경로를 바꿔야 합니다. {error}",
   "collect.cli.db_error": "DB 오류가 났습니다: {error}",
   "collect.cli.unexpected_error": "예상하지 못한 오류가 났습니다: {error}",
   "collect.sync.help": "네 출처에서 새 기술을 한 번 수집합니다.",

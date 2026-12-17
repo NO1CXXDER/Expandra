@@ -3,13 +3,18 @@ import gc
 import json
 import multiprocessing
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from expandra.monitor.watch import run_cycle
 from expandra.store import lock
+from expandra.store.db import connect
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _info(tmp_path) -> dict:
@@ -128,6 +133,121 @@ def test_only_busy_errors_mean_contention(tmp_path, monkeypatch):
     with pytest.raises(OSError) as info:
         lock.acquire(db)
     assert info.value.errno == errno.ENOLCK
+
+
+# --- DB 파일이 잠금 파일과 같을 때 ------------------------------------------------------
+
+
+def _make_db(path: Path) -> bytes:
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.executescript((ROOT / "expandra/store/schema.sql").read_text("utf-8"))
+        conn.execute("INSERT INTO settings (key, value) VALUES ('lang', 'en')")
+    conn.close()
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("name", ["sync.lock", "sync.lock.guard", "Sync.Lock"])
+def test_db_named_like_a_lock_file_is_refused_untouched(tmp_path, name):
+    # 막지 않으면 안내 파일이 DB를 덮어쓰고, 잠금을 풀 때 지운다.
+    db = tmp_path / name
+    content = _make_db(db)
+    with pytest.raises(lock.ReservedPathError, match="EXPANDRA_DB"):
+        connect(db)
+    with pytest.raises(lock.ReservedPathError):
+        lock.acquire(db)
+    conn = sqlite3.connect(db)  # connect()를 거치지 않은 연결도 수집에서 막힌다
+    try:
+        with pytest.raises(lock.ReservedPathError):
+            run_cycle(conn)
+    finally:
+        conn.close()
+    assert db.read_bytes() == content
+    assert [path.name for path in tmp_path.iterdir()] == [name]
+
+
+@pytest.mark.parametrize("name", ["sync.lock", "sync.lock.guard"])
+def test_new_db_with_reserved_name_creates_nothing(tmp_path, name):
+    with pytest.raises(lock.ReservedPathError):
+        connect(tmp_path / "new" / name)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("name", ["sync.lock", "sync.lock.guard"])
+def test_db_linked_to_a_lock_file_is_refused(tmp_path, name):
+    target = tmp_path / name
+    content = _make_db(target)
+    db = tmp_path / "expandra.db"
+    os.link(target, db)
+    with pytest.raises(lock.ReservedPathError):
+        connect(db)
+    with pytest.raises(lock.ReservedPathError):
+        lock.acquire(db)
+    assert target.read_bytes() == content
+
+
+def test_db_symlinked_to_a_lock_file_elsewhere_is_refused(tmp_path):
+    (tmp_path / "data").mkdir()
+    target = tmp_path / "data" / "sync.lock"
+    content = _make_db(target)
+    db = tmp_path / "expandra.db"
+    try:
+        db.symlink_to(target)
+    except OSError:
+        pytest.skip("이 PC에서는 심볼릭 링크를 만들 수 없다")
+    with pytest.raises(lock.ReservedPathError):
+        connect(db)
+    assert target.read_bytes() == content
+
+
+def test_leftover_lock_files_do_not_block_a_normal_db(tmp_path):
+    # 이름이 다른 DB는 같은 폴더에 잠금 파일이 남아 있어도 열리고, 수집 뒤에도 그대로다.
+    for name in (lock.LOCK_NAME, lock.GUARD_NAME):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    conn = connect(tmp_path / "expandra.db")
+    try:
+        assert run_cycle(conn) is not None
+        assert conn.execute("SELECT count(*) FROM sync_run").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_another_db_at_the_info_file_is_kept(tmp_path, caplog):
+    # 예전에 sync.lock으로 쓰던 DB를 둔 채 EXPANDRA_DB만 바꿔도, 수집이 그 DB를 건드리지 않는다.
+    other = tmp_path / "sync.lock"
+    content = _make_db(other)
+    conn = connect(tmp_path / "expandra.db")
+    try:
+        with caplog.at_level("WARNING"):
+            assert run_cycle(conn) is not None
+    finally:
+        conn.close()
+    assert other.read_bytes() == content
+    assert any("그대로 둡니다" in r.getMessage() for r in caplog.records)
+    held = lock.acquire(tmp_path / "expandra.db")
+    assert (
+        lock.acquire(tmp_path / "expandra.db") is None
+    )  # 안내 파일이 없어도 잠금은 걸린다
+    held.release()
+    assert other.read_bytes() == content
+
+
+def test_file_linked_from_the_info_file_is_kept(tmp_path):
+    (tmp_path / "other").mkdir()
+    other = tmp_path / "other" / "important.db"
+    content = _make_db(other)
+    os.link(other, tmp_path / "sync.lock")
+    with lock.acquire(tmp_path / "expandra.db"):
+        pass
+    assert other.read_bytes() == content
+    assert (tmp_path / "sync.lock").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS 스트림은 Windows에만 있다")
+def test_stream_of_a_lock_file_is_refused(tmp_path):
+    with pytest.raises(lock.ReservedPathError):
+        connect(Path(f"{tmp_path / 'sync.lock'}:db"))
+    assert not (tmp_path / "sync.lock").exists()
 
 
 # --- 두 프로세스 이상 ------------------------------------------------------------------

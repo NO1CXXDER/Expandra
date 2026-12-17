@@ -6,6 +6,8 @@ import time
 from importlib.resources import files
 from pathlib import Path
 
+from expandra.store.lock import reject_reserved_path
+
 SCHEMA_VERSION = 1
 
 # WAL로 바꾸다 잠금에 걸렸을 때 다시 시도하는 간격과, 다시 시도를 그만두는 시간(초)
@@ -98,8 +100,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
     WAL, busy_timeout=5000, foreign_keys=ON, row_factory=sqlite3.Row로 설정한다.
     새 DB면 schema.sql로 만든다. 스키마 버전이 다르거나 열지 못하면 예외를 던진다.
+    수집 잠금이 쓰는 파일 이름이면 아무것도 만들지 않고 ReservedPathError를 던진다.
     """
     target = Path(path) if path is not None else db_path()
+    reject_reserved_path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(target)
     try:

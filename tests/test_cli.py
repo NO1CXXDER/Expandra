@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from expandra import cli
 from expandra.i18n import set_lang
 from expandra.store.db import SchemaVersionError, connect
+from expandra.store.lock import ReservedPathError
 from expandra.store.settings import set_setting
 
 runner = CliRunner()
@@ -117,6 +118,7 @@ def test_bad_lang_is_usage_error_and_falls_back(monkeypatch, capsys):
     [
         SchemaVersionError("old db"),
         sqlite3.OperationalError("locked"),
+        ReservedPathError("sync.lock"),
         RuntimeError("x"),
     ],
 )

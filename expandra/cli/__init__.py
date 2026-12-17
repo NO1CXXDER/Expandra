@@ -18,6 +18,7 @@ from expandra.cli import collect_cmds, user_cmds
 from expandra.common.text import for_terminal
 from expandra.i18n import LANGS, set_lang, t
 from expandra.store.db import SchemaVersionError, connect, db_path
+from expandra.store.lock import ReservedPathError
 from expandra.store.settings import get_setting
 
 log = logging.getLogger(__name__)
@@ -112,6 +113,8 @@ def run(app: typer.Typer) -> None:
         app()
     except SchemaVersionError as exc:
         _fail(t("collect.cli.schema_error", error=for_terminal(str(exc))))
+    except ReservedPathError as exc:
+        _fail(t("collect.cli.db_path_error", error=for_terminal(str(exc))))
     except sqlite3.Error as exc:
         _fail(t("collect.cli.db_error", error=for_terminal(str(exc))))
     except Exception as exc:
