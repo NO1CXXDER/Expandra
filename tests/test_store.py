@@ -89,8 +89,8 @@ def test_settings_defaults_and_roundtrip():
         for key, value in DEFAULTS.items():
             assert get_setting(conn, key) == value
         assert get_setting(conn, "unknown.key") == ""
-        set_setting(conn, "interval.default", "120")
-        set_setting(conn, "interval.default", "30")
+        assert set_setting(conn, "interval.default", "120") is True
+        assert set_setting(conn, "interval.default", "30") is True
         assert get_setting(conn, "interval.default") == "30"
     finally:
         conn.close()
@@ -101,7 +101,8 @@ def test_set_setting_inside_caller_transaction_follows_caller():
     try:
         conn.execute("INSERT INTO settings (key, value) VALUES ('lang', 'en')")
         assert conn.in_transaction
-        set_setting(conn, "interval.default", "30")
+        assert set_setting(conn, "interval.default", "30") is True
+        assert conn.in_transaction  # 커밋은 부르는 쪽이 한다
         conn.rollback()
         assert get_setting(conn, "lang") == "ko"
         assert get_setting(conn, "interval.default") == ""
@@ -120,7 +121,7 @@ def test_set_setting_unknown_key_is_not_stored(caplog):
     conn = connect()
     try:
         with caplog.at_level("WARNING"):
-            set_setting(conn, "github.token", "x")
+            assert set_setting(conn, "github.token", "x") is False
         assert caplog.records
         count = conn.execute(
             "SELECT count(*) FROM settings WHERE key = 'github.token'"
@@ -141,6 +142,21 @@ def test_set_setting_rolls_back_with_caller_begin():
         conn.rollback()
         assert get_setting(conn, "lang") == "ko"
         assert get_setting(conn, "interval.default") == ""
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("begin", [False, True])
+def test_set_setting_write_failure_returns_false(caplog, begin):
+    conn = connect()
+    try:
+        conn.execute("PRAGMA query_only = ON")  # 읽기 전용 DB와 같은 쓰기 실패
+        if begin:
+            conn.execute("BEGIN")
+        with caplog.at_level("WARNING"):
+            assert set_setting(conn, "lang", "en") is False
+        assert caplog.records
+        assert conn.in_transaction is begin  # 부르는 쪽 트랜잭션은 그대로 둔다
     finally:
         conn.close()
 
@@ -167,8 +183,7 @@ def _save_together(conn, values) -> bool:
     """set_setting() 설명에 적은 일괄 저장 방법."""
     conn.execute("BEGIN")
     for key, value in values.items():
-        set_setting(conn, key, value)
-        if not conn.in_transaction or get_setting(conn, key) != value:
+        if not set_setting(conn, key, value):
             conn.rollback()
             return False
     conn.commit()
@@ -177,7 +192,7 @@ def _save_together(conn, values) -> bool:
 
 @pytest.mark.parametrize(
     ("action", "interval"),
-    # 마지막은 실패한 쓰기의 새 값이 이전 값과 같아, 다시 읽어도 실패를 알 수 없는 경우다.
+    # 마지막은 실패한 쓰기의 새 값이 이전 값과 같은 경우다. 값을 다시 읽는 것으로는 알 수 없다.
     [("ABORT", "120"), ("ROLLBACK", "120"), ("ROLLBACK", "60")],
 )
 def test_settings_saved_together_or_not_at_all(action, interval):
