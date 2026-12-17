@@ -1,0 +1,13 @@
+{
+  "ai_keywords": ["llm", "language model", "agent", "diffusion", "machine learning"],
+  "fields": {
+    "llm": {
+      "name": {"ko": "대규모 언어 모델", "en": "Large language models"},
+      "default": true,
+      "github_topics": ["llm", "large-language-models"],
+      "hf_tasks": ["text-generation"],
+      "arxiv_categories": ["cs.CL"],
+      "keywords": ["large language model", "llm"]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "collect.cli.app_help": "IT 실무자를 위한 개인 맞춤형 AI 기술 탐색 에이전트",
+  "collect.cli.lang_help": "이번 실행의 화면 언어(ko 또는 en). 저장하지 않습니다.",
+  "collect.cli.not_ready": "아직 구현되지 않은 명령입니다: {command}",
+  "collect.cli.bad_lang": "화면 언어는 ko 또는 en입니다: {value}",
+  "collect.cli.schema_error": "DB를 쓸 수 없습니다. {error}",
+  "collect.cli.db_error": "DB 오류가 났습니다: {error}",
+  "collect.cli.unexpected_error": "예상하지 못한 오류가 났습니다: {error}",
+  "collect.sync.help": "네 출처에서 새 기술을 한 번 수집합니다.",
+  "collect.watch.help": "저장한 탐색 주기마다 새 기술을 찾습니다. Ctrl+C로 끝냅니다.",
+  "collect.watch.interval_help": "이번 실행에만 쓸 탐색 주기(예: 30m, 2h). 저장한 주기는 바뀌지 않습니다.",
+  "collect.watch.bad_interval": "탐색 주기 형식이 잘못되었습니다: {value}. 양의 정수와 m(분) 또는 h(시간)로 쓰세요. 예: 15m, 2h"
+}
