@@ -10,10 +10,13 @@
 `RunReport`에 담아 돌려준다.
 """
 
+import contextlib
 import json
 import logging
+import random
 import re
 import sqlite3
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -48,7 +51,8 @@ _COLLECTORS = {
 _DUE_SLACK = timedelta(seconds=5)
 
 # 상세 조회를 시도하는 최대 횟수. 실패가 이어져 멈추면, 실패한 것을 뺀 나머지로 한 번 더 한다.
-# 늘 실패하는 항목이 앞에 있어도 뒤의 항목까지 차례가 오게 하기 위해서다.
+# 이때는 순서를 실행마다 다르게 섞는다. 늘 실패하는 항목이 앞에 많아도 뒤의 항목까지 차례가
+# 오게 하기 위해서다.
 _DETAIL_ROUNDS = 2
 
 
@@ -191,7 +195,7 @@ def _run(
         terms = search_terms(conn)
         for source in SOURCES:
             report = _collect_source(
-                conn, source, terms, started_at, interval_min, progress
+                conn, source, terms, run_id, started_at, interval_min, progress
             )
             reports.append(report)
             if progress is not None:
@@ -222,10 +226,11 @@ def _alive(conn: sqlite3.Connection, tech_ids) -> list[int]:
 
 
 def _run_status(reports: list[SourceReport]) -> str:
+    """부른 출처가 모두 실패했으면 "failed". 부르지 않은 출처는 성공으로 치지 않는다."""
     states = {report.state for report in reports}
     if not states & {"partial", "failed", "waiting"}:
         return "ok"
-    if "failed" in states and not states & {"ok", "partial", "today"}:
+    if "failed" in states and not states & {"ok", "partial"}:
         return "failed"
     return "partial"
 
@@ -260,6 +265,7 @@ def _collect_source(
     conn: sqlite3.Connection,
     source: str,
     terms: dict[str, list[str]],
+    run_id: int,
     started_at: str,
     interval_min: int | None,
     progress: Progress | None,
@@ -282,7 +288,7 @@ def _collect_source(
     try:
         with _COLLECTORS[source].open_client() as client:
             try:
-                fetched = _fetch(conn, client, source, terms, state)
+                fetched = _fetch(conn, client, source, terms, state, run_id)
             finally:
                 # 실패했더라도 한도를 다 썼으면 재개 시각은 지켜야 한다.
                 blocked_until = client.next_allowed_at()
@@ -299,12 +305,20 @@ def _collect_source(
         known = isinstance(exc, SourceError)
         error = str(exc) if known else f"{source}: {type(exc).__name__}"
         log.warning("%s 수집에 실패했습니다: %s", source, error)
-        log.debug("수집 실패", exc_info=not known)
+        if not known:
+            where = traceback.format_tb(exc.__traceback__)  # 오류의 글은 넣지 않는다
+            log.debug("예상하지 못한 오류\n%s", "".join(where))
         if blocked_until is not None:
             _save_resume(conn, source, blocked_until)
         return SourceReport(
             source, "failed", 0, error, blocked_until, last_success_at=last
         )
+    except BaseException:
+        # Ctrl+C로 멈춰도 재개 시각은 지킨다. 적지 못해도 멈추는 것이 먼저다.
+        if blocked_until is not None:
+            with contextlib.suppress(sqlite3.Error):
+                _save_resume(conn, source, blocked_until)
+        raise
 
     deferred_until = _latest(found.resume_at, detail.resume_at)
     problems = [found.error, detail.error]
@@ -336,6 +350,7 @@ def _fetch(
     source: str,
     terms: dict[str, list[str]],
     state: _State,
+    run_id: int,
 ) -> tuple[SearchResult, DetailResult] | None:
     """네트워크에서 모두 받는다. DB는 읽기만 하고, 그동안 트랜잭션을 열어 두지 않는다."""
     nothing = DetailResult({})
@@ -348,11 +363,15 @@ def _fetch(
     found = collector.search(client, terms, state.query_offset)
     if found.resume_at is not None:
         return found, nothing  # 한도에 걸린 출처의 남은 조회를 멈춘다(§3.1)
+    if found.error is not None and not found.succeeded:
+        return found, nothing  # 질의가 모두 거절됐다. 실패한 출처의 자료는 쓰지 않는다
     wanted = _detail_targets(conn, source, found)
-    return found, _fetch_details(collector, client, wanted)
+    return found, _fetch_details(collector, client, wanted, run_id)
 
 
-def _fetch_details(collector, client: SourceClient, wanted: list[str]) -> DetailResult:
+def _fetch_details(
+    collector, client: SourceClient, wanted: list[str], run_id: int
+) -> DetailResult:
     details: dict = {}
     failed: list[str] = []
     error = None
@@ -366,6 +385,7 @@ def _fetch_details(collector, client: SourceClient, wanted: list[str]) -> Detail
         if result.resume_at is not None:
             return DetailResult(details, result.resume_at, error, failed)
         wanted = [i for i in wanted if i not in details and i not in failed]
+        random.Random(run_id).shuffle(wanted)
     return DetailResult(details, None, error, failed)
 
 
