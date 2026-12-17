@@ -7,6 +7,7 @@
    "name": "meeting-notes",
    "full_name": "expandra-fixture/meeting-notes",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

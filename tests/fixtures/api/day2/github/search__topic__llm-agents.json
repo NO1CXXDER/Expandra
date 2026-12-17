@@ -3,10 +3,11 @@
  "incomplete_results": false,
  "items": [
   {
-   "id": 900000014,
+   "id": 900000015,
    "name": "task-orchard",
    "full_name": "expandra-fixture/task-orchard",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -33,10 +34,11 @@
    "default_branch": "main"
   },
   {
-   "id": 900000015,
+   "id": 900000016,
    "name": "tool-relay",
    "full_name": "expandra-fixture/tool-relay",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

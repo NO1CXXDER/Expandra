@@ -3,10 +3,11 @@
  "incomplete_results": false,
  "items": [
   {
-   "id": 900000016,
+   "id": 900000017,
    "name": "agent-sandbox-lite",
    "full_name": "expandra-fixture/agent-sandbox-lite",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

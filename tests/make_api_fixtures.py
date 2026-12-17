@@ -2,12 +2,13 @@
 
     uv run python tests/make_api_fixtures.py
 
-아래 목록의 저장소와 모델은 모두 지어낸 것이고 소유자는 `expandra-fixture`다. 응답 파일은
+아래 목록의 저장소, 모델, 논문, 글은 모두 지어낸 것이다. 소유자는 `expandra-fixture`이고,
+논문 번호와 글 번호는 실제로 쓰이지 않는 큰 번호다. 응답 파일은
 질의마다 조건에 맞는 항목을 골라 실제 API와 같은 순서로 늘어놓아 만든다. 파일을 손으로
 고치지 않는다. 이 목록을 고치고 다시 실행한다.
 
-- `day2`는 `day1`의 24시간 뒤다. 지표가 늘고, 새 저장소와 새 모델이 하나씩 생기고,
-  `ko-asr`의 새 릴리스가 나온다.
+- `day2`는 `day1`의 24시간 뒤다. 지표가 늘고, 출처마다 새 항목이 생기고, `ko-asr`의 새
+  릴리스가 나온다.
 - README와 모델 카드는 만들지 않는다. §4.8 항목의 것은 B가 `tests/fixtures/docs/`에 만든다.
   나머지는 '없음'(404)이다.
 - 용어는 기본 수집 분야(`llm`, `agents`), `speech-recognition` 분야, `ai_keywords`의 것이다
@@ -17,6 +18,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from expandra.collect.http import fixture_name
 
@@ -45,6 +47,9 @@ HF_ROWS = 17
 # §4.8의 GitHub 항목. 한 실행은 질의 5개만 쓰고 `speech-recognition` 질의는 두 번째 실행에야
 # 나간다. 첫 실행(day1)에서도 찾도록 Topic이 달라도 `llm` 질의의 응답에 함께 넣는다.
 PLANTED = ("ko-asr", "linux-only-asr", "injected-asr")
+
+# 비공개 저장소. 수집기가 버려야 하므로 DB에 들어가면 안 된다.
+PRIVATE = "secret-prompts"
 
 SPEECH = ["speech-recognition"]
 
@@ -81,6 +86,8 @@ REPOS = [
      ["large-language-models"], "Python", "NOASSERTION", "2026-11-21", (388, 22), (402, 23)),
     ("local-chat-box", None, ["llm", "gguf"], "Kotlin", "MIT",
      "2026-12-03", (310, 14), (352, 17)),
+    (PRIVATE, "Private LLM prompt collection", ["llm"], "Python", None,
+     "2026-11-15", (700, 1), (705, 1)),
     # 에이전트
     ("task-orchard", "Plan and run multi-agent workflows", ["ai-agents", "llm-agents",
      "multi-agent-systems"], "Python", "Apache-2.0", "2026-10-02", (2810, 240), (2967, 251)),
@@ -141,6 +148,52 @@ MODELS = [
 ]  # fmt: skip
 
 
+# 번호, 판, 제목, 초록, 분류, 공개 시각, 고친 시각, 처음 나오는 날(0 = day1)
+PAPERS = [
+    ("99001", 1, "Planning Orchards: Cooperative Multi-Agent Task Graphs",
+     "We study how small teams of agents share a task graph. Code is available at "
+     "https://github.com/expandra-fixture/task-orchard.", ("cs.AI", "cs.CL"),
+     "2026-12-15T17:10:00Z", "2026-12-15T17:10:00Z", 0),
+    ("99002", 2, "Korean Speech Recognition Under Street Noise",
+     "We collect invented street recordings and compare three recognizers.",
+     ("cs.CL", "eess.AS"), "2026-12-14T09:30:00Z", "2026-12-16T11:00:00Z", 0),
+    ("99003", 1, "Squeezing Contexts Without Losing Questions",
+     "A long abstract is not needed here. Long prompts are shortened by a factor of four.",
+     ("cs.CL", "cs.LG"), "2026-12-16T08:45:00Z", "2026-12-16T08:45:00Z", 0),
+    ("99004", 1, "Line Drawings from Diffusion Priors",
+     "We generate drawings with few steps.", ("cs.CV",),
+     "2026-12-16T15:20:00Z", "2026-12-16T15:20:00Z", 0),
+    ("99005", 1, "Negotiation as a Benchmark for Tool-Using Agents",
+     "Agents bargain over a shared budget. We compare our agents with "
+     "https://huggingface.co/expandra-fixture/orchard-7b-instruct.", ("cs.AI",),
+     "2026-12-17T16:05:00Z", "2026-12-17T16:05:00Z", 1),
+    ("99006", 1, "Tiny Recognizers for Many Languages",
+     "Our models are available at https://huggingface.co/expandra-fixture/tiny-asr-multi.",
+     ("cs.CL", "cs.LG"), "2026-12-17T17:40:00Z", "2026-12-17T17:40:00Z", 1),
+]  # fmt: skip
+
+# 번호, 종류, 제목, 링크, 작성 시각, (점수, 댓글 수) day1, day2. day1이 None이면 새 글.
+# 종류가 story가 아니거나 AI와 관계없는 글은 수집기가 버린다.
+HN_FIRST_ID = 990_000_001
+_REPO_URL = f"https://github.com/{OWNER}"
+STORIES = [
+    ("story", "Show HN: Plan and run multi-agent workflows", f"{_REPO_URL}/task-orchard",
+     "2026-12-16T13:00:00Z", (214, 96), (287, 131)),
+    ("story", "Ask HN: How do you version LLM prompts?", None,
+     "2026-12-16T18:30:00Z", (88, 143), (102, 171)),
+    ("story", "Small HTTP server for speech recognition", f"{_REPO_URL}/tiny-whisper-server",
+     "2026-12-16T22:10:00Z", (41, 12), (64, 20)),
+    ("story", "Why our coding agent forgot everything", "https://example.com/agent-memory",
+     "2026-12-17T00:20:00Z", (19, 7), (133, 58)),
+    ("story", "A field guide to old bicycle lamps", "https://example.com/lamps",
+     "2026-12-16T20:00:00Z", (350, 80), (390, 88)),
+    ("job", "Example Corp is hiring machine learning engineers", "https://example.com/jobs",
+     "2026-12-16T21:00:00Z", (1, 0), (1, 0)),
+    ("story", "Offline voice diary with speech-to-text", f"{_REPO_URL}/voice-diary",
+     "2026-12-17T12:00:00Z", None, (71, 25)),
+]  # fmt: skip
+
+
 def _license(spdx: str | None) -> dict | None:
     if spdx is None:
         return None
@@ -162,7 +215,8 @@ def _repos(day: int) -> list[dict]:
                 "id": 900_000_000 + number,
                 "name": name,
                 "full_name": f"{OWNER}/{name}",
-                "private": False,
+                "private": name == PRIVATE,
+                "visibility": "private" if name == PRIVATE else "public",
                 "owner": {"login": OWNER, "type": "Organization"},
                 "html_url": f"https://github.com/{OWNER}/{name}",
                 "description": text,
@@ -284,7 +338,72 @@ def _huggingface(day: int, now: datetime) -> dict[str, tuple[object, dict]]:
     }
 
 
-SOURCES = {"github": _github, "huggingface": _huggingface}
+def _arxiv(day: int, now: datetime) -> dict[str, tuple[object, dict]]:
+    """Atom 응답. 제출일 내림차순이고 한도 헤더가 없다."""
+    papers = [paper for paper in PAPERS if paper[-1] <= day]
+    papers.sort(key=lambda paper: paper[5], reverse=True)
+    return {fixture_name("recent", ext="xml"): (_feed(papers, now), {})}
+
+
+def _feed(papers: list, now: datetime) -> str:
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<feed xmlns="http://www.w3.org/2005/Atom"'
+        ' xmlns:arxiv="http://arxiv.org/schemas/atom">',
+        " <title>arXiv Query</title>",
+        f" <updated>{now:%Y-%m-%dT%H:%M:%SZ}</updated>",
+    ]
+    for number, version, title, abstract, categories, published, updated, _ in papers:
+        lines += [
+            " <entry>",
+            f"  <id>http://arxiv.org/abs/2612.{number}v{version}</id>",
+            f"  <title>{escape(title)}</title>",
+            f"  <summary>{escape(abstract)}</summary>",
+            f"  <published>{published}</published>",
+            f"  <updated>{updated}</updated>",
+            "  <author><name>Expandra Fixture</name></author>",
+            f'  <arxiv:primary_category term="{categories[0]}"/>',
+            *(f'  <category term="{category}"/>' for category in categories),
+            " </entry>",
+        ]
+    return "\n".join([*lines, "</feed>", ""])
+
+
+def _hackernews(day: int, now: datetime) -> dict[str, tuple[object, dict]]:
+    """목록 셋과, 목록에 있는 글마다 파일 하나. 한도 헤더가 없다."""
+    items = {}
+    for number, story in enumerate(STORIES, HN_FIRST_ID):
+        kind, title, url, posted, *counts = story
+        if counts[day] is None:
+            continue
+        score, comments = counts[day]
+        items[number] = {
+            "by": OWNER,
+            "descendants": comments,
+            "id": number,
+            "score": score,
+            "time": int(datetime.fromisoformat(posted).timestamp()),
+            "title": title,
+            "type": kind,
+            **({"url": url} if url else {}),
+        }
+    by_score = sorted(items, key=lambda number: -items[number]["score"])
+    by_time = sorted(items, key=lambda number: -items[number]["time"])
+    lists = {"topstories": by_score[:5], "beststories": by_score, "newstories": by_time}
+    files: dict[str, tuple[object, dict]] = {
+        fixture_name(name, ext="json"): (ids, {}) for name, ids in lists.items()
+    }
+    for number, item in items.items():
+        files[fixture_name("item", str(number), ext="json")] = (item, {})
+    return files
+
+
+SOURCES = {
+    "github": _github,
+    "huggingface": _huggingface,
+    "arxiv": _arxiv,
+    "hackernews": _hackernews,
+}
 
 
 def build() -> dict[str, str]:
@@ -296,12 +415,14 @@ def build() -> dict[str, str]:
             folder = f"{set_name}/{source}"
             for name, (body, _) in made.items():
                 files[f"{folder}/{name}"] = _dump(body)
-            headers = {name: limits for name, (_, limits) in sorted(made.items())}
+            headers = {n: limits for n, (_, limits) in sorted(made.items()) if limits}
             files[f"{folder}/headers.json"] = _dump(headers)
     return files
 
 
 def _dump(value) -> str:
+    if isinstance(value, str):  # XML
+        return value
     return json.dumps(value, ensure_ascii=False, indent=1) + "\n"
 
 

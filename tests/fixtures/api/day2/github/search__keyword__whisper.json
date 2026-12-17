@@ -7,6 +7,7 @@
    "name": "tiny-whisper-server",
    "full_name": "expandra-fixture/tiny-whisper-server",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

@@ -9,6 +9,7 @@ import pytest
 from expandra.collect import github, huggingface
 from expandra.collect.http import RATE_HEADERS
 from expandra.data.fields import load_fields
+from expandra.monitor.watch import run_cycle
 from expandra.refine.merge import save_items
 from expandra.store.db import connect
 
@@ -171,4 +172,33 @@ def test_two_days_into_the_database(offline):
     names = {row["id"]: row["name"] for row in conn.execute("SELECT * FROM tech")}
     new = [names[i] for i in results["day2", "huggingface"].new_tech_ids]
     assert new == ["ko-asr-model-small"]
+    conn.close()
+
+
+def test_four_sources_day1_then_day2(offline):
+    """`run_cycle()`로 네 출처를 이틀 수집한다. 비공개 저장소는 어디에도 남지 않는다."""
+    conn = connect()
+    seen = {}
+    for set_name in ("day1", "day2"):
+        offline(set_name)
+        run_id = run_cycle(conn, interval_min=60)
+        row = conn.execute("SELECT * FROM sync_run WHERE id = ?", (run_id,)).fetchone()
+        assert (row["status"], row["errors"]) == ("ok", "{}")
+        assert sorted(json.loads(row["counts"])) == sorted(fixtures.SOURCES)
+        seen[set_name] = {
+            tuple(r) for r in conn.execute("SELECT source, external_id FROM item")
+        }
+    listed = (fixtures.ROOT / "day1/github/search__topic__llm.json").read_text("utf-8")
+    assert fixtures.PRIVATE in listed
+    assert fixtures.PRIVATE not in "\n".join(conn.iterdump())
+    assert {source for source, _ in seen["day2"] - seen["day1"]} >= {
+        "arxiv",
+        "hackernews",
+    }
+    history = conn.execute(
+        "SELECT stars FROM metric_snapshot JOIN item ON item.id = item_id "
+        "WHERE external_id = ? ORDER BY captured_at",
+        (ASR,),
+    ).fetchall()
+    assert [r[0] for r in history] == [860, 1012]
     conn.close()

@@ -3,10 +3,11 @@
  "incomplete_results": false,
  "items": [
   {
-   "id": 900000018,
+   "id": 900000019,
    "name": "sketch-diffusion",
    "full_name": "expandra-fixture/sketch-diffusion",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

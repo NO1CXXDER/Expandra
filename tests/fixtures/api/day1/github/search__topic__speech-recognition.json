@@ -7,6 +7,7 @@
    "name": "ko-asr",
    "full_name": "expandra-fixture/ko-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -35,6 +36,7 @@
    "name": "linux-only-asr",
    "full_name": "expandra-fixture/linux-only-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -63,6 +65,7 @@
    "name": "injected-asr",
    "full_name": "expandra-fixture/injected-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -91,6 +94,7 @@
    "name": "meeting-notes",
    "full_name": "expandra-fixture/meeting-notes",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -120,6 +124,7 @@
    "name": "dialect-bench",
    "full_name": "expandra-fixture/dialect-bench",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"

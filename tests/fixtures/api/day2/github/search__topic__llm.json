@@ -1,5 +1,5 @@
 {
- "total_count": 7,
+ "total_count": 8,
  "incomplete_results": false,
  "items": [
   {
@@ -7,6 +7,7 @@
    "name": "prompt-ledger",
    "full_name": "expandra-fixture/prompt-ledger",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -36,6 +37,7 @@
    "name": "context-squeezer",
    "full_name": "expandra-fixture/context-squeezer",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -65,6 +67,7 @@
    "name": "llm-cost-meter",
    "full_name": "expandra-fixture/llm-cost-meter",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -93,6 +96,7 @@
    "name": "ko-asr",
    "full_name": "expandra-fixture/ko-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -121,6 +125,7 @@
    "name": "injected-asr",
    "full_name": "expandra-fixture/injected-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -145,10 +150,36 @@
    "default_branch": "main"
   },
   {
+   "id": 900000014,
+   "name": "secret-prompts",
+   "full_name": "expandra-fixture/secret-prompts",
+   "private": true,
+   "visibility": "private",
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/secret-prompts",
+   "description": "Private LLM prompt collection",
+   "fork": false,
+   "created_at": "2026-11-15T09:00:00Z",
+   "homepage": null,
+   "stargazers_count": 705,
+   "language": "Python",
+   "forks_count": 1,
+   "archived": false,
+   "license": null,
+   "topics": [
+    "llm"
+   ],
+   "default_branch": "main"
+  },
+  {
    "id": 900000002,
    "name": "linux-only-asr",
    "full_name": "expandra-fixture/linux-only-asr",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
@@ -177,6 +208,7 @@
    "name": "local-chat-box",
    "full_name": "expandra-fixture/local-chat-box",
    "private": false,
+   "visibility": "public",
    "owner": {
     "login": "expandra-fixture",
     "type": "Organization"
