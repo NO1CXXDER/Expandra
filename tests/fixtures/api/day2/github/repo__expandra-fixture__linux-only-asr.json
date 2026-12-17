@@ -1,0 +1,29 @@
+{
+ "id": 900000002,
+ "name": "linux-only-asr",
+ "full_name": "expandra-fixture/linux-only-asr",
+ "private": false,
+ "visibility": "public",
+ "owner": {
+  "login": "expandra-fixture",
+  "type": "Organization"
+ },
+ "html_url": "https://github.com/expandra-fixture/linux-only-asr",
+ "description": "Streaming speech recognition server",
+ "fork": false,
+ "created_at": "2026-10-28T09:00:00Z",
+ "homepage": null,
+ "stargazers_count": 655,
+ "language": "C++",
+ "forks_count": 38,
+ "archived": false,
+ "license": {
+  "key": "mit",
+  "name": "MIT",
+  "spdx_id": "MIT"
+ },
+ "topics": [
+  "speech-recognition"
+ ],
+ "default_branch": "main"
+}

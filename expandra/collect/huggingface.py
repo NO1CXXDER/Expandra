@@ -2,6 +2,7 @@
 
 - `search()`: 새로 생긴 모델, 좋아요가 많은 모델, `hf_tasks`의 작업별 인기 모델을 찾는다.
 - `fetch_details()`: 모델 카드 원문을 받는다. 공개 제한 모델은 401이 오고 '없음'이다.
+- `refresh()`: 이미 저장한 모델의 지표를 다시 조회한다.
 
 DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
@@ -14,12 +15,16 @@ from expandra.collect import (
     Detail,
     DetailResult,
     Query,
+    Refresh,
+    RefreshResult,
     SearchResult,
     fetch_document,
     int_value,
     metric_values,
     parse_items,
+    present,
     run_details,
+    run_refresh,
     run_search,
     text_list,
     text_value,
@@ -182,3 +187,29 @@ def _fetch_detail(client: SourceClient, model_id: str) -> Detail:
         bucket="resolvers",
     )
     return Detail(document=document, checked_at=now_utc())
+
+
+# --- 지표 갱신 ------------------------------------------------------------------
+
+
+def refresh(client: SourceClient, external_ids: list[str]) -> RefreshResult:
+    """저장된 모델의 지표를 다시 조회한다(§3.1 "지표 기록과 갱신")."""
+    return run_refresh(SOURCE, external_ids, lambda name: _refresh_one(client, name))
+
+
+def _refresh_one(client: SourceClient, model_id: str) -> Refresh:
+    if not _valid_id(model_id):
+        raise SourceError(f"{SOURCE}: bad model id")
+    response = client.get(
+        f"{SITE}/api/models/{model_id}",
+        params={"expand[]": list(EXPAND)},
+        fixture=fixture_name("model", model_id, ext="json"),
+        bucket="api",
+    )
+    if not present(response):
+        return Refresh()  # 없는 모델과 비공개 모델은 인증 없이 부르면 401이나 404다
+    data = response.json()
+    item = parse_model(data, now_utc()) if isinstance(data, dict) else None
+    if item is None:
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    return Refresh(item)

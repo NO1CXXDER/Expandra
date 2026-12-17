@@ -74,8 +74,15 @@ def test_only_rate_limit_headers_and_invented_owners():
             for name, headers in json.loads(text).items():
                 assert f"{path.removesuffix('headers.json')}{name}" in fixtures.build()
                 assert set(headers) <= set(RATE_HEADERS)
-        owners = re.findall(r"github\.com/([^/\"]+)|\"id\": \"([^/\"]+)/", text)
-        assert {a or b for a, b in owners} <= {"expandra-fixture"}
+        owners = re.findall(
+            r"(?:github\.com|huggingface\.co)/([^/\"]+)"  # 주소
+            r"|\"(?:id|full_name)\": \"([^/\"]+)/"  # 모델과 저장소
+            r"|\"(?:by|login)\": \"([^\"]+)\"",  # HN 작성자, 저장소 소유자
+            text,
+        )
+        assert {name for found in owners for name in found if name} <= {
+            "expandra-fixture"
+        }, path
 
 
 # --- §4.8의 가짜 항목 ---

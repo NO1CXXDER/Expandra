@@ -406,6 +406,11 @@ def test_failed_source_writes_nothing_and_others_continue(
 ):
     run_sync(conn)
     before = (state(conn, source), count(conn, source))
+    if source in ("github", "huggingface"):
+        # 검색 질의의 위치만 실패한 질의 하나를 지나간다. 다음 실행이 또 막히지 않게 한다.
+        (last, resume_at, offset), saved = before
+        total = len(COLLECTORS[source].build_queries(watch.search_terms(conn)))
+        before = ((last, resume_at, (offset + 1) % total), saved)
     points = conn.execute(
         "SELECT count(*) FROM metric_snapshot JOIN item ON item.id = item_id "
         "WHERE source = ?",
@@ -440,7 +445,13 @@ def test_every_source_failed(conn, online):
         online(source, lambda r: httpx.Response(503))
     assert run_sync(conn).status == "failed"
     assert run_row(conn)["status"] == "failed"
-    assert conn.execute("SELECT count(*) FROM source_state").fetchone()[0] == 0
+    # 실패한 첫 질의의 다음 위치만 남는다. 질의를 돌려 쓰지 않는 출처는 행도 없다.
+    assert {source: state(conn, source) for source in SOURCES} == {
+        "github": (None, None, 1),
+        "huggingface": (None, None, 1),
+        "arxiv": None,
+        "hackernews": None,
+    }
 
 
 def test_rejected_queries_move_on_without_counting_as_success(conn, online):
