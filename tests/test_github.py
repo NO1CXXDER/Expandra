@@ -226,6 +226,16 @@ def test_missing_or_odd_values_become_none():
     assert item.metrics == {}
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(" https://x.com\n", "https://x.com"), ("", None), ("x.com", None), (3, None)],
+)
+def test_homepage(value, expected):
+    client, _ = make_client(lambda r: page(repo(homepage=value)))
+    item = github.search(client, terms(["llm"]), 0).items[0]
+    assert item.extra["homepage"] == expected
+
+
 def test_bad_rows_are_skipped():
     rows = [
         None,
@@ -275,9 +285,26 @@ def test_one_rejected_query_does_not_fail_the_source():
     client, calls = make_client(lambda r: answers[len(calls) - 1])
     result = github.search(client, terms(["a", "b"]), 0)
     assert [i.external_id for i in result.items] == ["o/b"]
+    assert result.succeeded == 1
+    assert result.error == "github: 1 of 2 queries skipped (HTTP 422)"
 
 
-@pytest.mark.parametrize("status", [401, 403, 422, 500])
+def test_rotation_moves_on_when_every_query_is_rejected():
+    # 예외를 던지면 query_offset을 적지 못해 늘 같은 질의에서 막힌다.
+    def handler(request):
+        good = request.url.params["q"].startswith("topic:t6 ")
+        return page(repo("o/six")) if good else httpx.Response(422)
+
+    client, _ = make_client(handler)
+    topics = terms([f"t{i}" for i in range(7)])
+    first = github.search(client, topics, 0)
+    assert first.items == [] and first.succeeded == 0 and first.error
+    assert first.next_offset == 5
+    second = github.search(client, topics, first.next_offset)
+    assert [i.external_id for i in second.items] == ["o/six"]
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
 def test_source_failure_raises(status):
     client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
     with pytest.raises(SourceError, match=str(status)):
@@ -355,7 +382,7 @@ def test_one_broken_repository_does_not_lose_the_others():
     client, _ = make_client(handler)
     result = github.fetch_details(client, ["o/a", "o/bad", "o/c"])
     assert list(result.details) == ["o/a", "o/c"]
-    assert "HTTP 500" in result.error
+    assert result.failed == ["o/bad"] and "HTTP 500" in result.error
 
 
 def test_too_large_readme_counts_as_absent(monkeypatch):

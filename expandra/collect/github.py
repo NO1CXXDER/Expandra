@@ -122,8 +122,8 @@ def parse_repo(repo: dict, captured_at: str) -> Candidate | None:
     if fork or archived:
         return None
     owner, name = full_name.split("/")
-    homepage = text_value(repo.get("homepage"))
-    if homepage and not homepage.lower().startswith(("http://", "https://")):
+    homepage = (text_value(repo.get("homepage")) or "").strip()
+    if not homepage.lower().startswith(("http://", "https://")):
         homepage = None
     license_info = repo.get("license")
     return Candidate(

@@ -8,12 +8,15 @@
 
 1. DB에서 `search_terms(conn)`과 `source_state.query_offset`을 읽는다(읽고 바로 끝낸다).
 2. `search(...)` → `SearchResult`
-3. 상세 조회가 필요한 항목(`item.detail_checked_at`이 빈 것)을 DB에서 고른다.
+3. 상세 조회할 항목을 고른다: DB에서 `item.detail_checked_at`이 빈 것을 먼저, 그다음
+   2번에서 찾은 것 가운데 DB에 없는 것. 지난 실행에서 실패한 항목이 늘 앞에 오면 새 항목
+   차례가 오지 않을 수 있으므로 순서를 섞거나 뒤로 보낸다.
 4. `fetch_details(...)` → `DetailResult`
 5. `with conn:` 하나로 저장한다.
 
-`SourceError`(한도 초과 `RateLimited` 제외)가 2번에서 나오면 그 출처는 실패한 것이고
-아무것도 쓰지 않는다. 한도 초과는 예외로 나오지 않고 결과의 `resume_at`으로 알린다.
+2번에서 `SourceError`가 나오면 그 출처는 실패한 것이고 아무것도 쓰지 않는다. 한도 초과는
+예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번을 4번보다 먼저 해야 한다. 토큰이
+잘못되면 검색은 실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
 """
 
 import hashlib
@@ -35,7 +38,6 @@ from expandra.common.timeutil import format_utc, now_utc, parse_utc
 log = logging.getLogger(__name__)
 
 # 검색에서 이 상태는 그 질의 하나만의 문제로 보고 건너뛴다(잘못된 용어, 저장본 없음).
-# 성공한 질의가 하나도 없으면 출처 실패다.
 _SKIP_QUERY_STATUSES = (400, 404, 422)
 
 # 상세 조회에서 '없음'으로 보는 상태(§3.1의 404 · 401 · 403에, 다시 불러도 같은 410 · 451을 더함).
@@ -108,6 +110,8 @@ class SearchResult:
     items: list[Candidate]
     next_offset: int  # source_state.query_offset에 적을 값
     resume_at: str | None = None  # 한도 때문에 멈췄으면 재개 시각(실행 상태는 partial)
+    error: str | None = None  # 건너뛴 질의가 있으면 그 이유(sync_run.errors, partial)
+    succeeded: int = 0  # 성공한 질의 수. 0이면 last_success_at을 고치지 않는다
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,7 @@ class DetailResult:
     details: dict[str, Detail]  # external_id → 결과
     resume_at: str | None = None
     error: str | None = None  # 한도가 아닌 이유로 못 받은 항목이 있으면 마지막 오류
+    failed: list[str] = field(default_factory=list)  # 그렇게 실패한 항목
 
 
 # --- 질의 순환과 합산(§3.1) --------------------------------------------------------
@@ -163,6 +168,8 @@ def run_search(
     """질의를 돌려 쓰고 결과를 합친다.
 
     한도에 걸리면 그때까지 받은 것을 돌려주고, 다음 실행은 못 한 질의부터 이어서 한다.
+    질의를 모두 건너뛰어도 예외를 던지지 않는다. 던지면 `next_offset`을 적지 못해 다음
+    실행도 같은 질의에서 막힌다.
     """
     if not queries:
         log.warning("%s: 보낼 검색 질의가 없습니다.", client.source)
@@ -172,7 +179,7 @@ def run_search(
     groups: list[list[Candidate]] = []
     done = 0
     resume_at = None
-    status = None
+    skipped: list[int] = []
     for query in picked:
         try:
             response = client.get(
@@ -186,18 +193,26 @@ def run_search(
             break
         done += 1
         if response.status in _SKIP_QUERY_STATUSES:
-            status = response.status
-            log.warning("%s: 질의 하나를 건너뜁니다(HTTP %d).", client.source, status)
+            skipped.append(response.status)
+            log.warning(
+                "%s: 질의 하나를 건너뜁니다(HTTP %d).", client.source, response.status
+            )
             continue
         if not response.ok:
             raise SourceError(f"{client.source}: HTTP {response.status}")
         groups.append(parse(response)[:per_query])
-    if not groups and resume_at is None:
-        raise SourceError(f"{client.source}: every query failed (HTTP {status})")
+    error = None
+    if skipped:
+        error = (
+            f"{client.source}: {len(skipped)} of {done} queries skipped "
+            f"(HTTP {skipped[-1]})"
+        )
     return SearchResult(
         items=interleave(groups, max_items),
         next_offset=(offset + done) % len(queries),
         resume_at=resume_at,
+        error=error,
+        succeeded=len(groups),
     )
 
 
@@ -213,22 +228,24 @@ def run_details(
     """
     details: dict[str, Detail] = {}
     error = None
-    failures = 0
+    failed: list[str] = []
+    in_a_row = 0
     for external_id in external_ids:
         try:
             details[external_id] = fetch_one(external_id)
         except RateLimited as exc:
-            return DetailResult(details, exc.resume_at_utc, error)
+            return DetailResult(details, exc.resume_at_utc, error, failed)
         except SourceError as exc:
             error = str(exc)
-            failures += 1
+            failed.append(external_id)
+            in_a_row += 1
             log.warning("상세 조회를 마치지 못했습니다: %s", error)
-            if failures >= _MAX_DETAIL_FAILURES:
+            if in_a_row >= _MAX_DETAIL_FAILURES:
                 log.warning("%s: 남은 상세 조회를 다음 실행으로 미룹니다.", source)
                 break
         else:
-            failures = 0
-    return DetailResult(details, None, error)
+            in_a_row = 0
+    return DetailResult(details, None, error, failed)
 
 
 def present(response: Response) -> bool:
