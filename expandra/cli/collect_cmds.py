@@ -1,6 +1,7 @@
 """수집 명령(A): sync, watch. `watch`는 아직 명령 자리와 옵션 검사만 있다."""
 
 import sqlite3
+from datetime import timedelta
 from typing import Annotated
 
 import typer
@@ -32,6 +33,14 @@ def _local(at: str | None) -> str:
     return f"{when.astimezone():%Y-%m-%d %H:%M}"
 
 
+def _local_resume(at: str | None) -> str:
+    """재개 시각. 분까지만 보이므로, 이른 시각을 알리지 않게 올린다."""
+    when = parse_utc(at) if at else None
+    if when is None:
+        return t("collect.sync.never")
+    return f"{(when + timedelta(seconds=59)).astimezone():%Y-%m-%d %H:%M}"
+
+
 def _show_progress(
     conn: sqlite3.Connection, source: str, report: SourceReport | None
 ) -> None:
@@ -49,7 +58,7 @@ def _show_progress(
             key,
             source=name,
             count=report.saved,
-            resume=_local(report.resume_at),
+            resume=_local_resume(report.resume_at),
             error=report.error,
         )
     )
@@ -58,9 +67,8 @@ def _show_progress(
         kept = conn.execute(
             "SELECT count(*) FROM item WHERE source = ?", (source,)
         ).fetchone()[0]
-        typer.echo(
-            t("collect.sync.kept", last=_local(report.last_success_at), count=kept)
-        )
+        key = "collect.sync.kept" if kept else "collect.sync.kept_none"
+        typer.echo(t(key, last=_local(report.last_success_at), count=kept))
 
 
 def _show_summary(report: RunReport) -> None:

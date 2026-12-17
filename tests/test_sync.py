@@ -284,6 +284,25 @@ def test_failing_items_do_not_starve_the_rest(conn, online):
     assert item(conn, "o/bad0")["detail_checked_at"] is None
 
 
+@pytest.mark.parametrize("failing", [6, 20])
+def test_many_failing_items_do_not_block_new_ones_forever(
+    conn, online, monkeypatch, failing
+):
+    """늘 실패하는 항목이 많고 실행마다 새 항목이 하나씩 늘어도, 새 항목에 차례가 온다."""
+
+    def readme(name):
+        return httpx.Response(500) if name.startswith("o/bad") else None
+
+    online("github", github_api(*(f"o/bad{i}" for i in range(failing)), readme=readme))
+    run_sync(conn)
+    for turn in range(20):
+        at(monkeypatch, f"2026-12-18T{turn:02}:00:00Z")
+        online("github", github_api(f"o/good{turn}", readme=readme))
+        run_sync(conn)
+    done = [bool(item(conn, f"o/good{n}")["detail_checked_at"]) for n in range(20)]
+    assert all(done[:10]), done  # 막 들어온 것은 다음 실행으로 밀릴 수 있다
+
+
 # --- 마지막 응답에서 한도를 다 쓴 실행(client.next_allowed_at()) ---
 
 
@@ -355,6 +374,29 @@ def test_failed_source_still_keeps_the_resume_time(conn, online):
     assert resume_at >= "2026-12-17T03:50:00Z"
 
 
+def test_interrupted_source_still_keeps_the_resume_time(conn, online):
+    """Ctrl+C로 멈춰도 서버가 이미 알려 준 재개 시각은 지킨다."""
+
+    def stop(name):
+        raise KeyboardInterrupt
+
+    def search():
+        headers = limit_headers("2026-12-17T03:50:00Z")
+        return httpx.Response(200, json={"items": [repo("o/a")]}, headers=headers)
+
+    answers = iter([httpx.Response(200, json={"items": []}) for _ in range(4)])
+    online(
+        "github",
+        github_api(search=lambda: next(answers, None) or search(), readme=stop),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        run_sync(conn)
+    last, resume_at, offset = state(conn, "github")
+    assert (last, offset) == (None, 0)
+    assert resume_at >= "2026-12-17T03:50:00Z"
+    assert count(conn, "github") == 0
+
+
 # --- 출처 장애 ---
 
 
@@ -408,6 +450,43 @@ def test_rejected_queries_move_on_without_counting_as_success(conn, online):
     last, resume_at, offset = state(conn, "github")
     assert (last, resume_at) == (None, None)
     assert offset > 0
+
+
+def test_rejected_source_does_not_write_details(conn, online, monkeypatch):
+    """질의가 모두 거절돼 실패한 출처는 미뤄 둔 상세 조회도 하지 않는다."""
+    down = github_api("o/a", readme=lambda name: httpx.Response(500))
+    online("github", down)
+    run_sync(conn)
+    at(monkeypatch, "2026-12-17T04:00:00Z")
+    paths = online("github", github_api(search=lambda: httpx.Response(422)))
+    report = run_sync(conn)
+    assert by_source(report)["github"].state == "failed"
+    assert set(paths) == {"/search/repositories"}
+    assert item(conn, "o/a")["detail_checked_at"] is None
+
+
+def test_run_fails_when_every_called_source_failed(conn, online, monkeypatch):
+    """부르지 않은 arXiv(오늘 이미 받음)는 성공으로 치지 않는다."""
+    run_sync(conn)
+    at(monkeypatch, "2026-12-17T04:00:00Z")
+    for source in ("github", "huggingface", "hackernews"):
+        online(source, lambda r: httpx.Response(503))
+    report = run_sync(conn)
+    assert by_source(report)["arxiv"].state == "today"
+    assert report.status == run_row(conn)["status"] == "failed"
+
+
+def test_unexpected_error_text_is_not_logged(conn, monkeypatch, caplog):
+    received = "text from a response"
+
+    def broken(*args):
+        raise RuntimeError(received)
+
+    monkeypatch.setattr(watch, "save_items", broken)
+    with caplog.at_level("DEBUG"):
+        run_sync(conn)
+    assert "in broken" in caplog.text  # 어디서 났는지는 남긴다
+    assert received not in caplog.text
 
 
 def test_one_source_is_saved_in_one_transaction(conn, monkeypatch):
@@ -608,7 +687,15 @@ def test_command_shows_the_resume_time(conn, online):
     resume = f"{parse_utc('2026-12-17T04:30:00Z').astimezone():%Y-%m-%d %H:%M}"
     assert f"나머지는 {resume}" in first.output
     assert f"건너뜁니다. {resume}부터" in second.output
-    assert "마지막 성공: 없음" in second.output
+    assert "마지막 성공: 없음. 저장된 자료가 없습니다." in second.output
+
+
+def test_resume_time_is_never_shown_early(conn, online):
+    """화면은 분까지만 보이므로 올려서 보인다."""
+    online("github", lambda r: limited("2026-12-17T04:30:20Z"))
+    result = invoke("sync")
+    shown = f"{parse_utc('2026-12-17T04:31:00Z').astimezone():%Y-%m-%d %H:%M}"
+    assert f"나머지는 {shown}" in result.output
 
 
 def test_command_when_everything_fails(online):

@@ -8,6 +8,7 @@ import pytest
 
 from expandra.collect import Candidate, Detail, Document, Release
 from expandra.refine.merge import (
+    current_tech_id,
     declared_links,
     extract_links,
     merge_techs,
@@ -385,6 +386,19 @@ def test_absent_document_is_recorded_and_keeps_the_old_one(conn):
     assert rows(conn, "SELECT body FROM document") == [("# old",)]
 
 
+def test_interrupted_detail_keeps_an_earlier_check(conn):
+    """이미 조회한 항목을 일부만 다시 받아도, 다음 새 릴리스를 처음 본 것으로 치지 않는다."""
+    first = readme("# old", release=Release("v1.0.0", T1, None))
+    save_items(conn, "github", [github()], {"lab/ko-asr": first})
+    part = Detail(None, document=Document("readme", "# new"))
+    save_items(conn, "github", [github(at=T2)], {"lab/ko-asr": part})
+    assert item(conn, "lab/ko-asr")["detail_checked_at"] == T1
+    assert rows(conn, "SELECT body FROM document") == [("# new",)]
+    later = readme("# new", at=T2, release=Release("v1.1.0", T2, None))
+    saved = save_items(conn, "github", [github(at=T2)], {"lab/ko-asr": later})
+    assert saved.new_versions == [(item(conn, "lab/ko-asr")["tech_id"], "v1.1.0")]
+
+
 def test_interrupted_detail_keeps_the_document_and_is_looked_up_again(conn):
     # README는 받고 릴리스는 한도에 걸렸다.
     partial = Detail(checked_at=None, document=Document("readme", f"see {HF}"))
@@ -422,6 +436,14 @@ def test_abstract_and_story_links(conn):
     save_items(conn, "hackernews", [story])
     assert json.loads(item(conn, "7")["links"]) == [GH]
     assert item(conn, "7")["url"] == page  # 글이 가리키는 주소 그대로
+
+
+def test_links_come_from_the_collector_not_from_other_fields(conn):
+    save_items(conn, "arxiv", [paper(summary=f"Code: {GH}", links=[HF])])
+    assert json.loads(item(conn, "2612.00001")["links"]) == [HF]
+    story = Candidate("hackernews", "7", GH, "Show HN: ko-asr", T1, links=[HF])
+    save_items(conn, "hackernews", [story])
+    assert json.loads(item(conn, "7")["links"]) == [HF]
 
 
 @pytest.mark.parametrize(
@@ -789,3 +811,15 @@ def test_arxiv_version_is_recorded_without_notice(conn):
     assert rows(conn, "SELECT tag, url, first_seen FROM item_version") == [
         ("v2", f"{AX}v2", T1)
     ]
+
+
+def test_current_tech_id_follows_merges(conn):
+    save_items(conn, "github", [github(f"lab/{n}") for n in "abc"])
+    a, b, c = (item(conn, f"lab/{n}")["tech_id"] for n in "abc")
+    with conn:
+        merge_techs(conn, b, c)
+    assert [current_tech_id(conn, i) for i in (a, b, c)] == [a, b, b]
+    with conn:
+        merge_techs(conn, a, b)
+    assert [current_tech_id(conn, i) for i in (a, b, c)] == [a, a, a]
+    assert current_tech_id(conn, 999) is None
