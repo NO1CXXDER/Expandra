@@ -1,0 +1,412 @@
+"""GitHub 수집기(협업 문서 §3.1, §4.2, §4.8). 실제 네트워크를 쓰지 않는다."""
+
+import json
+
+import httpx
+import pytest
+
+from expandra.collect import github
+from expandra.collect.http import SourceClient, SourceError
+from expandra.recommend.profile import search_terms
+from expandra.store.db import connect
+
+NOW = "2026-12-17T03:00:00Z"
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(monkeypatch):
+    monkeypatch.setenv("EXPANDRA_NOW", NOW)
+    monkeypatch.delenv("EXPANDRA_OFFLINE", raising=False)
+
+
+def repo(full_name="owner/repo", **over):
+    data = {
+        "full_name": full_name,
+        "name": full_name.split("/")[-1],
+        "description": "A <b>tool</b>",
+        "html_url": f"https://github.com/{full_name}",
+        "topics": ["llm", "agents"],
+        "language": "Python",
+        "license": {"key": "mit", "spdx_id": "MIT"},
+        "homepage": "https://example.com",
+        "stargazers_count": 120,
+        "forks_count": 7,
+        "fork": False,
+        "archived": False,
+        "created_at": "2026-11-01T09:00:00Z",
+    }
+    return {**data, **over}
+
+
+def make_client(handler):
+    """handler(요청) → 응답. 보낸 요청은 calls에 남고, 기다린 시간은 흐르지 않는다."""
+    calls: list[httpx.Request] = []
+
+    def wrapped(request):
+        calls.append(request)
+        return handler(request)
+
+    client = SourceClient(
+        "github",
+        offline=False,
+        transport=httpx.MockTransport(wrapped),
+        sleep=lambda sec: None,
+        clock=lambda: 1_800_000_000.0,
+    )
+    return client, calls
+
+
+def page(*repos):
+    return httpx.Response(200, json={"total_count": len(repos), "items": list(repos)})
+
+
+def limited(wait=1800):
+    reset = str(1_800_000_000 + wait)
+    return httpx.Response(
+        403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}
+    )
+
+
+def terms(topics=(), keywords=()):
+    return {"github_topics": list(topics), "hf_tasks": [], "keywords": list(keywords)}
+
+
+# --- 질의 ---
+
+
+def test_query_text_follows_the_spec():
+    client, calls = make_client(lambda r: page(repo()))
+    github.search(client, terms(["llm"], ["language model"]), 0)
+    common = "fork:false archived:false created:>=2026-09-18"  # 12/17의 90일 전
+    assert [c.url.params["q"] for c in calls] == [
+        f"topic:llm {common}",
+        f'"language model" in:name,description {common}',
+    ]
+    for call in calls:
+        assert call.url.path == "/search/repositories"
+        assert call.url.params["sort"] == "stars"
+        assert call.url.params["order"] == "desc"
+        assert call.url.params["per_page"] == "25"  # ceil(50 ÷ 2)
+
+
+def test_terms_that_fail_safe_query_are_never_sent(monkeypatch):
+    monkeypatch.setattr("expandra.collect.http._personal_strings", lambda: {"jdoe"})
+    client, calls = make_client(lambda r: page(repo()))
+    github.search(
+        client,
+        terms(
+            ["llm", "two words", "-x", "a/b"],
+            ["me@example.com", "jdoe notes", 'x" OR user:a', "음성", "c:\\x"],
+        ),
+        0,
+    )
+    assert len(calls) == 1
+    assert calls[0].url.params["q"].startswith("topic:llm ")
+
+
+def test_at_most_five_queries_and_rotation_continues():
+    topics = [f"t{i}" for i in range(7)]
+    client, calls = make_client(lambda r: page(repo()))
+
+    def sent():
+        names = [c.url.params["q"].split()[0].removeprefix("topic:") for c in calls]
+        calls.clear()
+        return names
+
+    first = github.search(client, terms(topics), 0)
+    assert sent() == ["t0", "t1", "t2", "t3", "t4"]
+    second = github.search(client, terms(topics), first.next_offset)
+    assert sent() == ["t5", "t6", "t0", "t1", "t2"]
+    assert second.next_offset == 3
+    # 용어 목록이 줄어 저장된 위치가 범위를 벗어나도 이어서 돈다
+    github.search(client, terms(topics[:3]), 5)
+    assert sent() == ["t2", "t0", "t1"]
+
+
+def test_no_terms_sends_nothing():
+    client, calls = make_client(lambda r: page(repo()))
+    result = github.search(client, terms(), 3)
+    assert (result.items, result.next_offset, result.resume_at) == ([], 0, None)
+    assert calls == []
+
+
+def test_works_with_search_terms_contract():
+    conn = connect()
+    try:
+        found = search_terms(conn)
+    finally:
+        conn.close()
+    client, calls = make_client(lambda r: page(repo()))
+    github.search(client, found, 0)
+    assert 1 <= len(calls) <= 5
+
+
+# --- 합산 ---
+
+
+def test_results_are_interleaved_deduplicated_and_capped():
+    pages = {
+        "a": [repo("o/a1"), repo("o/both"), repo("o/a3")],
+        "b": [repo("o/b1"), repo("O/Both"), repo("o/b3")],
+    }
+
+    def handler(request):
+        return page(*pages[request.url.params["q"].split()[0].removeprefix("topic:")])
+
+    client, _ = make_client(handler)
+    result = github.search(client, terms(["a", "b"]), 0)
+    assert [i.external_id for i in result.items] == [
+        "o/a1",
+        "o/b1",
+        "o/both",
+        "o/a3",
+        "o/b3",
+    ]
+
+
+def test_total_never_exceeds_fifty():
+    def handler(request):
+        topic = request.url.params["q"].split()[0].removeprefix("topic:")
+        count = int(request.url.params["per_page"])
+        assert count == 17  # ceil(50 ÷ 3)
+        return page(*[repo(f"{topic}/r{i}") for i in range(count + 5)])
+
+    client, _ = make_client(handler)
+    result = github.search(client, terms(["a", "b", "c"]), 0)
+    owners = [i.external_id.split("/")[0] for i in result.items]
+    assert len(owners) == 50
+    assert [owners.count(x) for x in "abc"] == [17, 17, 16]
+
+
+# --- 저장하는 값(§4.2) ---
+
+
+def test_candidate_fields():
+    client, _ = make_client(lambda r: page(repo("Owner/Repo.py")))
+    item = github.search(client, terms(["llm"]), 0).items[0]
+    assert item.source == "github"
+    assert item.external_id == "Owner/Repo.py"
+    assert item.url == "https://github.com/Owner/Repo.py"
+    assert item.title == "Repo.py"
+    assert item.summary == "A <b>tool</b>"  # 정제는 refine/clean.py가 한다
+    assert item.tags == ["llm", "agents"]
+    assert item.language == "Python" and item.license == "MIT"
+    assert item.extra == {
+        "owner": "Owner",
+        "homepage": "https://example.com",
+        "fork": False,
+        "archived": False,
+    }
+    assert item.published_at == "2026-11-01T09:00:00Z"
+    assert item.captured_at == NOW
+    assert item.metrics == {"stars": 120, "forks": 7}
+
+
+def test_missing_or_odd_values_become_none():
+    odd = repo(
+        description=None,
+        topics=None,
+        language=None,
+        license=None,
+        homepage="javascript:alert(1)",
+        stargazers_count="many",
+        forks_count=True,
+        created_at="yesterday",
+    )
+    client, _ = make_client(lambda r: page(odd))
+    item = github.search(client, terms(["llm"]), 0).items[0]
+    assert (item.summary, item.tags, item.language, item.license) == (
+        None,
+        [],
+        None,
+        None,
+    )
+    assert item.extra["homepage"] is None
+    assert item.published_at is None
+    assert item.metrics == {}
+
+
+def test_bad_rows_are_skipped():
+    rows = [
+        None,
+        {},
+        repo("no-slash"),
+        repo("../x"),
+        repo("a/.."),
+        repo("a/b/c"),
+        repo("a/b?x=1"),
+        repo("o/fork", fork=True),
+        repo("o/old", archived=True),
+        repo("o/good"),
+    ]
+    client, _ = make_client(lambda r: httpx.Response(200, json={"items": rows}))
+    items = github.search(client, terms(["llm"]), 0).items
+    assert [i.external_id for i in items] == ["o/good"]
+
+
+def test_values_can_always_be_written_as_utf8():
+    body = json.dumps({"items": [repo(description="bad \ud83d half")]})
+    client, _ = make_client(lambda r: httpx.Response(200, text=body))
+    item = github.search(client, terms(["llm"]), 0).items[0]
+    assert item.summary == "bad ? half"
+
+
+# --- 검색 실패와 한도 ---
+
+
+def test_rate_limit_keeps_what_was_received_and_resumes_there():
+    answers = [page(repo("o/a")), page(repo("o/b")), limited()]
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.search(client, terms(["a", "b", "c", "d"]), 0)
+    assert [i.external_id for i in result.items] == ["o/a", "o/b"]
+    assert result.next_offset == 2  # 못 한 질의(c)부터 이어서
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+    assert len(calls) == 3
+
+
+def test_rate_limit_on_first_query():
+    client, _ = make_client(lambda r: limited())
+    result = github.search(client, terms(["a", "b"]), 1)
+    assert result.items == [] and result.next_offset == 1 and result.resume_at
+
+
+def test_one_rejected_query_does_not_fail_the_source():
+    answers = [httpx.Response(422), page(repo("o/b"))]
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.search(client, terms(["a", "b"]), 0)
+    assert [i.external_id for i in result.items] == ["o/b"]
+
+
+@pytest.mark.parametrize("status", [401, 403, 422, 500])
+def test_source_failure_raises(status):
+    client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
+    with pytest.raises(SourceError, match=str(status)):
+        github.search(client, terms(["a", "b"]), 0)
+
+
+@pytest.mark.parametrize("body", ["[]", "{}", '{"items": {}}', "<html>"])
+def test_unexpected_body_raises(body):
+    client, _ = make_client(lambda r: httpx.Response(200, text=body))
+    with pytest.raises(SourceError):
+        github.search(client, terms(["a"]), 0)
+
+
+# --- 상세 조회 ---
+
+
+README = "# Title\r\n\r\n<!-- 주석 -->\n```sh\npip install x\n```\n"
+RELEASE = {
+    "tag_name": "v1.2.0",
+    "published_at": "2026-12-01T00:00:00Z",
+    "html_url": "https://github.com/o/r/releases/tag/v1.2.0",
+}
+
+
+def test_details_keep_readme_source_and_release():
+    def handler(request):
+        if request.url.path == "/repos/o/r/readme":
+            assert request.headers["accept"] == "application/vnd.github.raw+json"
+            return httpx.Response(200, content=README.encode())
+        assert request.url.path == "/repos/o/r/releases/latest"
+        return httpx.Response(200, json=RELEASE)
+
+    client, _ = make_client(handler)
+    result = github.fetch_details(client, ["o/r"])
+    detail = result.details["o/r"]
+    assert detail.checked_at == NOW
+    assert detail.document.kind == "readme"
+    assert detail.document.body == README  # 원문 그대로(§4.1의 6번)
+    assert detail.release.tag == "v1.2.0"
+    assert detail.release.published_at == "2026-12-01T00:00:00Z"
+    assert detail.release.url == RELEASE["html_url"]
+    assert result.resume_at is None and result.error is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_absent_readme_and_release_is_not_a_failure(status):
+    client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
+    result = github.fetch_details(client, ["o/r"])
+    detail = result.details["o/r"]
+    assert detail.document is None and detail.release is None
+    assert detail.checked_at == NOW and result.error is None
+
+
+def test_detail_rate_limit_leaves_unfinished_items_out():
+    # 두 번째 저장소는 README만 받고 한도에 걸렸다. 조회를 마치지 못한 것으로 남긴다.
+    answers = [
+        httpx.Response(200, text="one"),
+        httpx.Response(404),
+        httpx.Response(200, text="two"),
+        limited(),
+    ]
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.fetch_details(client, ["o/one", "o/two", "o/three"])
+    assert list(result.details) == ["o/one"]
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+    assert len(calls) == 4
+
+
+def test_one_broken_repository_does_not_lose_the_others():
+    def handler(request):
+        if "/repos/o/bad/" in request.url.path:
+            return httpx.Response(500)
+        return httpx.Response(404)
+
+    client, _ = make_client(handler)
+    result = github.fetch_details(client, ["o/a", "o/bad", "o/c"])
+    assert list(result.details) == ["o/a", "o/c"]
+    assert "HTTP 500" in result.error
+
+
+def test_too_large_readme_counts_as_absent(monkeypatch):
+    monkeypatch.setattr("expandra.collect.http.MAX_BODY_BYTES", 2000)
+
+    def handler(request):
+        if request.url.path.endswith("/readme"):
+            return httpx.Response(200, text="x" * 2001)
+        return httpx.Response(200, json=RELEASE)
+
+    client, _ = make_client(handler)
+    detail = github.fetch_details(client, ["o/r"]).details["o/r"]
+    assert detail.document is None and detail.release.tag == "v1.2.0"
+
+
+def test_outage_stops_after_three_failures_in_a_row():
+    client, calls = make_client(lambda r: httpx.Response(502))
+    result = github.fetch_details(client, [f"o/r{i}" for i in range(20)])
+    assert result.details == {}
+    assert len(calls) == 3 * 4  # 저장소 3개 × (요청 1 + 재시도 3)
+
+
+# --- 토큰 · 오프라인 모드 ---
+
+
+def test_open_client_uses_env_token_only(monkeypatch):
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.delenv("EXPANDRA_GITHUB_TOKEN", raising=False)
+    with github.open_client() as client:
+        assert client.source == "github" and client.offline
+
+
+def test_offline_mode_reads_search_docs_and_release(tmp_path, monkeypatch):
+    api = tmp_path / "api" / "day1" / "github"
+    api.mkdir(parents=True)
+    name = "expandra-fixture/ko-asr"
+    (api / "search__topic__speech-recognition.json").write_text(
+        json.dumps({"items": [repo(name)]}), encoding="utf-8"
+    )
+    (api / "release__expandra-fixture__ko-asr.json").write_text(
+        json.dumps({**RELEASE, "tag_name": "v1.0.0"}), encoding="utf-8"
+    )
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "gh__expandra-fixture__ko-asr.md").write_text("# 표본", encoding="utf-8")
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    with github.open_client() as client:
+        # 저장본이 없는 질의(llm)는 건너뛴다
+        found = github.search(client, terms(["llm", "speech-recognition"]), 0)
+        details = github.fetch_details(client, [name]).details
+    assert [i.external_id for i in found.items] == [name]
+    assert details[name].document.body == "# 표본"
+    assert details[name].release.tag == "v1.0.0"

@@ -1,1 +1,311 @@
-"""수집(A): 출처별 수집기와 HTTP 처리."""
+"""수집(A): 출처별 수집기와 HTTP 처리.
+
+수집기(`github.py`, `huggingface.py` 등)가 함께 쓰는 결과 형식과 질의 순환 · 합산 규칙
+(협업 문서 §3.1의 "검색 질의")이 여기에 있다.
+
+수집기는 DB를 모른다. 네트워크에서 받은 것을 아래 형식으로 돌려주기만 하고, 부르는 쪽
+(`sync`)이 다 받은 뒤 출처 하나를 한 트랜잭션으로 저장한다(§4.1의 4번).
+
+1. DB에서 `search_terms(conn)`과 `source_state.query_offset`을 읽는다(읽고 바로 끝낸다).
+2. `search(...)` → `SearchResult`
+3. 상세 조회가 필요한 항목(`item.detail_checked_at`이 빈 것)을 DB에서 고른다.
+4. `fetch_details(...)` → `DetailResult`
+5. `with conn:` 하나로 저장한다.
+
+`SourceError`(한도 초과 `RateLimited` 제외)가 2번에서 나오면 그 출처는 실패한 것이고
+아무것도 쓰지 않는다. 한도 초과는 예외로 나오지 않고 결과의 `resume_at`으로 알린다.
+"""
+
+import hashlib
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from expandra.collect.http import (
+    RateLimited,
+    Response,
+    ResponseTooLarge,
+    SourceClient,
+    SourceError,
+)
+from expandra.common.limits import QUERIES_PER_RUN
+from expandra.common.timeutil import format_utc, now_utc, parse_utc
+
+log = logging.getLogger(__name__)
+
+# 검색에서 이 상태는 그 질의 하나만의 문제로 보고 건너뛴다(잘못된 용어, 저장본 없음).
+# 성공한 질의가 하나도 없으면 출처 실패다.
+_SKIP_QUERY_STATUSES = (400, 404, 422)
+
+# 상세 조회에서 '없음'으로 보는 상태(§3.1의 404 · 401 · 403에, 다시 불러도 같은 410 · 451을 더함).
+_ABSENT_STATUSES = (401, 403, 404, 410, 451)
+
+# 상세 조회가 연달아 이만큼 실패하면 출처 장애로 보고 남은 조회를 다음 실행으로 미룬다.
+_MAX_DETAIL_FAILURES = 3
+
+# SQLite INTEGER의 최댓값
+_MAX_INT = 2**63 - 1
+
+
+# --- 결과 형식 ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """찾은 항목 하나. 이름은 `item` 열과 같다(§4.2).
+
+    `title`과 `summary`는 받은 그대로다. 정제(`refine/clean.py`)는 저장할 때 한다.
+    `metrics`는 `metric_snapshot`의 열 이름으로, 관측에 성공한 값만 넣는다.
+    """
+
+    source: str
+    external_id: str
+    url: str
+    title: str
+    captured_at: str  # 지표를 관측한 시각
+    summary: str | None = None
+    tags: list[str] = field(default_factory=list)
+    language: str | None = None
+    license: str | None = None
+    extra: dict = field(default_factory=dict)
+    published_at: str | None = None
+    metrics: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Document:
+    """README · 모델 카드 원문. 정제하지 않는다(§4.1의 6번)."""
+
+    kind: str  # 'readme' 또는 'model_card'
+    body: str
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.body.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Release:
+    """최신 릴리스(`item_version` 한 행)."""
+
+    tag: str
+    published_at: str | None
+    url: str | None
+
+
+@dataclass(frozen=True)
+class Detail:
+    """상세 조회를 마친 항목. 없는 것은 None이다(실패가 아니다, §3.1)."""
+
+    checked_at: str  # item.detail_checked_at
+    document: Document | None = None
+    release: Release | None = None
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    items: list[Candidate]
+    next_offset: int  # source_state.query_offset에 적을 값
+    resume_at: str | None = None  # 한도 때문에 멈췄으면 재개 시각(실행 상태는 partial)
+
+
+@dataclass(frozen=True)
+class DetailResult:
+    """`details`에 없는 항목은 조회를 마치지 못한 것이다. `detail_checked_at`을 비워 둔다."""
+
+    details: dict[str, Detail]  # external_id → 결과
+    resume_at: str | None = None
+    error: str | None = None  # 한도가 아닌 이유로 못 받은 항목이 있으면 마지막 오류
+
+
+# --- 질의 순환과 합산(§3.1) --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Query:
+    """검색 질의 하나. 받을 개수는 `run_search()`가 `limit_param`에 넣는다."""
+
+    url: str
+    params: dict
+    limit_param: str
+    fixture: str
+    bucket: str
+
+
+def rotate(queries: list, offset: int) -> list:
+    """`offset`부터 이번 실행에 쓸 질의를 최대 `QUERIES_PER_RUN`개 고른다."""
+    count = min(QUERIES_PER_RUN, len(queries))
+    return [queries[(offset + i) % len(queries)] for i in range(count)]
+
+
+def interleave(groups: list[list[Candidate]], max_items: int) -> list[Candidate]:
+    """질의 순서대로 번갈아 담으며 중복을 빼고 `max_items`에서 자른다."""
+    merged: dict[str, Candidate] = {}
+    for rank in range(max((len(g) for g in groups), default=0)):
+        for group in groups:
+            if rank < len(group):
+                item = group[rank]
+                merged.setdefault(item.external_id.lower(), item)
+                if len(merged) >= max_items:
+                    return list(merged.values())
+    return list(merged.values())
+
+
+def run_search(
+    client: SourceClient,
+    queries: list[Query],
+    *,
+    offset: int,
+    max_items: int,
+    parse: Callable[[Response], list[Candidate]],
+) -> SearchResult:
+    """질의를 돌려 쓰고 결과를 합친다.
+
+    한도에 걸리면 그때까지 받은 것을 돌려주고, 다음 실행은 못 한 질의부터 이어서 한다.
+    """
+    if not queries:
+        log.warning("%s: 보낼 검색 질의가 없습니다.", client.source)
+        return SearchResult([], 0)
+    picked = rotate(queries, offset)
+    per_query = math.ceil(max_items / len(picked))
+    groups: list[list[Candidate]] = []
+    done = 0
+    resume_at = None
+    status = None
+    for query in picked:
+        try:
+            response = client.get(
+                query.url,
+                params={**query.params, query.limit_param: per_query},
+                fixture=query.fixture,
+                bucket=query.bucket,
+            )
+        except RateLimited as exc:
+            resume_at = exc.resume_at_utc
+            break
+        done += 1
+        if response.status in _SKIP_QUERY_STATUSES:
+            status = response.status
+            log.warning("%s: 질의 하나를 건너뜁니다(HTTP %d).", client.source, status)
+            continue
+        if not response.ok:
+            raise SourceError(f"{client.source}: HTTP {response.status}")
+        groups.append(parse(response)[:per_query])
+    if not groups and resume_at is None:
+        raise SourceError(f"{client.source}: every query failed (HTTP {status})")
+    return SearchResult(
+        items=interleave(groups, max_items),
+        next_offset=(offset + done) % len(queries),
+        resume_at=resume_at,
+    )
+
+
+# --- 상세 조회(§3.1) --------------------------------------------------------------
+
+
+def run_details(
+    source: str, external_ids: list[str], fetch_one: Callable[[str], Detail]
+) -> DetailResult:
+    """항목마다 `fetch_one`을 부른다. 한도에 걸리면 멈추고 남은 것은 다음 실행으로 미룬다.
+
+    항목 하나의 실패로 이미 받은 것을 버리지 않는다. 연달아 실패하면 장애로 보고 멈춘다.
+    """
+    details: dict[str, Detail] = {}
+    error = None
+    failures = 0
+    for external_id in external_ids:
+        try:
+            details[external_id] = fetch_one(external_id)
+        except RateLimited as exc:
+            return DetailResult(details, exc.resume_at_utc, error)
+        except SourceError as exc:
+            error = str(exc)
+            failures += 1
+            log.warning("상세 조회를 마치지 못했습니다: %s", error)
+            if failures >= _MAX_DETAIL_FAILURES:
+                log.warning("%s: 남은 상세 조회를 다음 실행으로 미룹니다.", source)
+                break
+        else:
+            failures = 0
+    return DetailResult(details, None, error)
+
+
+def present(response: Response) -> bool:
+    """상세 조회 응답에 내용이 있으면 True, '없음'이면 False. 그 밖의 상태는 실패다."""
+    if response.ok:
+        return True
+    if response.status in _ABSENT_STATUSES:
+        return False
+    raise SourceError(f"{response.source}: HTTP {response.status}")
+
+
+def fetch_document(
+    client: SourceClient, kind: str, url: str, **request
+) -> Document | None:
+    """README · 모델 카드 원문. 없으면 None.
+
+    상한보다 큰 문서도 None이다. 다시 불러도 같으므로 실패로 두면 매번 다시 조회하게 된다.
+    """
+    try:
+        response = client.get(url, **request)
+    except ResponseTooLarge:
+        log.warning("%s: 너무 큰 문서를 저장하지 않습니다.", client.source)
+        return None
+    return Document(kind, response.text) if present(response) else None
+
+
+# --- 응답 값 읽기 -----------------------------------------------------------------
+# 형식이 다른 값은 없는 것으로 본다. 응답 하나가 이상해도 나머지를 버리지 않기 위해서다.
+
+
+def text_value(value) -> str | None:
+    """빈 문자열이 아닌 문자열이면 그대로, 아니면 None. UTF-8로 쓸 수 없는 문자는 `?`로 바꾼다."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def int_value(value) -> int | None:
+    """0 이상의 정수(SQLite에 들어가는 크기)만."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value <= _MAX_INT else None
+
+
+def time_value(value) -> str | None:
+    """출처의 시각 문자열을 DB 형식(UTC)으로 바꾼다."""
+    if not isinstance(value, str):
+        return None
+    parsed = parse_utc(value)
+    return None if parsed is None else format_utc(parsed)
+
+
+def text_list(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [text for text in map(text_value, value) if text is not None]
+
+
+def metric_values(**values) -> dict[str, int]:
+    """관측에 성공한 지표만 남긴다(§3.1)."""
+    parsed = {name: int_value(value) for name, value in values.items()}
+    return {name: value for name, value in parsed.items() if value is not None}
+
+
+def parse_items(source: str, rows, parse_one: Callable) -> list[Candidate]:
+    """검색 응답의 항목 목록을 읽는다. 읽지 못한 항목은 건너뛰고 몇 개인지 남긴다."""
+    if not isinstance(rows, list):
+        raise SourceError(f"{source}: unexpected response format")
+    captured_at = now_utc()
+    items = [
+        item
+        for item in (
+            parse_one(row, captured_at) if isinstance(row, dict) else None
+            for row in rows
+        )
+        if item is not None
+    ]
+    if len(items) < len(rows):
+        log.info("%s: 항목 %d개를 건너뜁니다.", source, len(rows) - len(items))
+    return items
