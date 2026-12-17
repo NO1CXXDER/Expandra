@@ -1,0 +1,93 @@
+{
+  "ai_keywords": ["llm", "language model", "agent", "diffusion", "machine learning"],
+  "fields": {
+    "llm": {
+      "name": {"ko": "대규모 언어 모델", "en": "Large language models"},
+      "default": true,
+      "github_topics": ["llm", "large-language-models"],
+      "hf_tasks": ["text-generation"],
+      "arxiv_categories": ["cs.CL"],
+      "keywords": ["large language model", "llm"]
+    },
+    "agents": {
+      "name": {"ko": "AI 에이전트", "en": "AI agents"},
+      "default": true,
+      "github_topics": ["ai-agents", "llm-agents", "multi-agent-systems"],
+      "hf_tasks": ["text-generation"],
+      "arxiv_categories": ["cs.AI", "cs.MA"],
+      "keywords": ["ai agent", "llm agent", "multi-agent", "tool calling"]
+    },
+    "rag": {
+      "name": {"ko": "검색 증강 생성", "en": "Retrieval-augmented generation"},
+      "default": false,
+      "github_topics": ["rag", "retrieval-augmented-generation"],
+      "hf_tasks": ["question-answering", "sentence-similarity"],
+      "arxiv_categories": ["cs.IR", "cs.CL"],
+      "keywords": ["retrieval augmented generation", "retrieval-augmented generation", "rag"]
+    },
+    "coding-assistant": {
+      "name": {"ko": "코딩 도우미", "en": "Coding assistants"},
+      "default": false,
+      "github_topics": ["coding-assistant", "code-generation", "code-completion"],
+      "hf_tasks": ["text-generation"],
+      "arxiv_categories": ["cs.SE", "cs.CL"],
+      "keywords": ["coding assistant", "code generation", "code completion", "coding agent"]
+    },
+    "local-inference": {
+      "name": {"ko": "로컬 추론 · 경량화", "en": "Local inference and model compression"},
+      "default": false,
+      "github_topics": ["local-llm", "gguf", "quantization"],
+      "hf_tasks": ["text-generation"],
+      "arxiv_categories": ["cs.LG", "cs.DC"],
+      "keywords": ["local inference", "on-device inference", "model quantization", "gguf", "llama.cpp"]
+    },
+    "speech-recognition": {
+      "name": {"ko": "음성 인식", "en": "Speech recognition"},
+      "default": false,
+      "github_topics": ["speech-recognition", "asr"],
+      "hf_tasks": ["automatic-speech-recognition"],
+      "arxiv_categories": ["eess.AS", "cs.SD", "cs.CL"],
+      "keywords": ["speech recognition", "speech-to-text", "whisper"]
+    },
+    "text-to-speech": {
+      "name": {"ko": "음성 합성", "en": "Text-to-speech"},
+      "default": false,
+      "github_topics": ["text-to-speech", "speech-synthesis", "tts"],
+      "hf_tasks": ["text-to-speech"],
+      "arxiv_categories": ["eess.AS", "cs.SD", "cs.CL"],
+      "keywords": ["text-to-speech", "text to speech", "speech synthesis", "tts"]
+    },
+    "image-generation": {
+      "name": {"ko": "이미지 생성", "en": "Image generation"},
+      "default": false,
+      "github_topics": ["image-generation", "text-to-image", "diffusion-models"],
+      "hf_tasks": ["text-to-image", "image-to-image"],
+      "arxiv_categories": ["cs.CV", "cs.LG"],
+      "keywords": ["image generation", "text-to-image", "stable diffusion"]
+    },
+    "computer-vision": {
+      "name": {"ko": "비전", "en": "Computer vision"},
+      "default": false,
+      "github_topics": ["computer-vision", "object-detection", "image-segmentation"],
+      "hf_tasks": ["image-classification", "object-detection", "image-segmentation"],
+      "arxiv_categories": ["cs.CV"],
+      "keywords": ["computer vision", "image classification", "object detection", "image segmentation"]
+    },
+    "multimodal": {
+      "name": {"ko": "멀티모달", "en": "Multimodal AI"},
+      "default": false,
+      "github_topics": ["multimodal", "vision-language-model", "multimodal-learning"],
+      "hf_tasks": ["image-text-to-text", "audio-text-to-text", "any-to-any"],
+      "arxiv_categories": ["cs.CV", "cs.CL", "cs.SD"],
+      "keywords": ["multimodal", "multi-modal", "vision-language model"]
+    },
+    "embeddings": {
+      "name": {"ko": "임베딩 · 벡터 검색", "en": "Embeddings and vector search"},
+      "default": false,
+      "github_topics": ["embeddings", "vector-search", "semantic-search"],
+      "hf_tasks": ["feature-extraction", "sentence-similarity"],
+      "arxiv_categories": ["cs.IR", "cs.CL"],
+      "keywords": ["text embedding", "sentence embedding", "vector search", "semantic search"]
+    }
+  }
+}
