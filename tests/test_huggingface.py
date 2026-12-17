@@ -224,15 +224,22 @@ def test_rate_limit_keeps_what_was_received():
 
 
 @pytest.mark.parametrize("body", ['{"error": "x"}', "null", "<html>"])
-def test_unexpected_body_raises(body):
+def test_unexpected_body_is_an_error(body):
     client, _ = make_client(lambda r: httpx.Response(200, text=body))
-    with pytest.raises(SourceError):
-        hf.search(client, terms(), 0)
+    result = hf.search(client, terms(), 0)
+    assert result.items == [] and result.succeeded == 0 and result.error
 
 
-def test_source_failure_raises():
+def test_source_failure_is_an_error_and_moves_on():
     client, _ = make_client(lambda r: httpx.Response(500))
-    with pytest.raises(SourceError, match="500"):
+    result = hf.search(client, terms(), 0)
+    assert (result.items, result.succeeded, result.next_offset) == ([], 0, 1)
+    assert result.error == "huggingface: HTTP 500"
+
+
+def test_bad_credentials_still_raise():
+    client, _ = make_client(lambda r: httpx.Response(401))
+    with pytest.raises(SourceError, match="401"):
         hf.search(client, terms(), 0)
 
 

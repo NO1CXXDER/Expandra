@@ -17,10 +17,12 @@
    `source_state.resume_at`에 적는다.
 6. `with conn:` 하나로 저장한다.
 
-2번에서 `SourceError`가 나오면 그 출처는 실패한 것이고 아무것도 쓰지 않는다. 한도 초과는
-예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번에서 한도에 걸렸으면 4번은 하지 않는다
-(그 출처의 남은 조회를 멈춘다, §3.1). 2번을 4번보다 먼저 해야 한다. 토큰이 잘못되면 검색은
-실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
+2번에서 `SourceError`가 나오면 그 출처는 실패한 것이고 아무것도 쓰지 않는다. `error`가 있고
+`succeeded`가 0이어도 실패다. 항목은 없고, 같은 질의에서 또 막히지 않게 `next_offset`만 적는다.
+한도 초과는 예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번에서 한도에 걸렸거나 출처가
+실패했으면 4번은 하지 않는다(그 출처의 남은 조회를 멈춘다, §3.1). 성공한 질의가 있으면 뒤의 질의가
+실패했어도 4번을 한다. 그 질의만의 문제일 수 있기 때문이다. 2번을 4번보다 먼저 해야 한다. 토큰이
+잘못되면 검색은 실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
 
 arXiv와 Hacker News는 상세 조회가 없고(3번과 4번이 없다) `query_offset`도 쓰지 않는다.
 `arxiv.search()`는 `source_state.last_success_at`을 받아, 오늘(UTC) 이미 성공했으면 부르지 않고
@@ -131,7 +133,8 @@ class SearchResult:
     items: list[Candidate]
     next_offset: int  # source_state.query_offset에 적을 값
     resume_at: str | None = None  # 한도 때문에 멈췄으면 재개 시각(실행 상태는 partial)
-    error: str | None = None  # 건너뛴 질의가 있으면 그 이유(sync_run.errors, partial)
+    # 건너뛰거나 실패한 질의가 있으면 그 이유(sync_run.errors). succeeded가 0이면 출처 실패다.
+    error: str | None = None
     succeeded: int = 0  # 성공한 질의 수. 0이면 last_success_at을 고치지 않는다
 
 
@@ -224,8 +227,13 @@ def run_search(
     """질의를 돌려 쓰고 결과를 합친다.
 
     한도에 걸리면 그때까지 받은 것을 돌려주고, 다음 실행은 못 한 질의부터 이어서 한다.
-    질의를 모두 건너뛰어도 예외를 던지지 않는다. 던지면 `next_offset`을 적지 못해 다음
-    실행도 같은 질의에서 막힌다.
+
+    질의 하나가 실패하면(재시도한 뒤에도 5xx · 연결 오류, 읽을 수 없는 응답) 거기서 멈춘다.
+    출처 장애라면 남은 질의도 하나에 7초씩 기다린 뒤 실패하기 때문이다. 받은 것은 돌려주고,
+    다음 실행은 실패한 질의의 다음부터 한다. 질의를 모두 건너뛰거나 첫 질의가 실패해도 예외를
+    던지지 않는다. 던지면 `next_offset`을 적지 못해 다음 실행도 같은 질의에서 막힌다.
+
+    401 · 403처럼 질의가 아니라 출처 전체의 문제인 응답은 SourceError다.
     """
     if not queries:
         log.warning("%s: 보낼 검색 질의가 없습니다.", client.source)
@@ -236,6 +244,7 @@ def run_search(
     done = 0
     resume_at = None
     skipped: list[int] = []
+    failure = None
     for query in picked:
         try:
             response = client.get(
@@ -248,6 +257,10 @@ def run_search(
         except RateLimited as exc:
             resume_at = exc.resume_at_utc
             break
+        except SourceError as exc:
+            done += 1
+            failure = str(exc)
+            break
         done += 1
         if response.status in _SKIP_QUERY_STATUSES:
             skipped.append(response.status)
@@ -257,18 +270,27 @@ def run_search(
             continue
         if not response.ok:
             raise SourceError(f"{client.source}: HTTP {response.status}")
-        groups.append(parse(response)[:per_query])
-    error = None
+        try:
+            groups.append(parse(response)[:per_query])
+        except SourceError as exc:
+            failure = str(exc)
+            break
+    problems = []
     if skipped:
-        error = (
+        problems.append(
             f"{client.source}: {len(skipped)} of {done} queries skipped "
             f"(HTTP {skipped[-1]})"
         )
+    if failure is not None:
+        log.warning(
+            "%s: 질의 하나가 실패해 검색을 멈춥니다: %s", client.source, failure
+        )
+        problems.append(failure)
     return SearchResult(
         items=interleave(groups, max_items),
         next_offset=(offset + done) % len(queries),
         resume_at=resume_at,
-        error=error,
+        error="; ".join(problems) or None,
         succeeded=len(groups),
     )
 

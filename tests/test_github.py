@@ -310,18 +310,86 @@ def test_rotation_moves_on_when_every_query_is_rejected():
     assert [i.external_id for i in second.items] == ["o/six"]
 
 
-@pytest.mark.parametrize("status", [401, 403, 500])
+@pytest.mark.parametrize("status", [401, 403])
 def test_source_failure_raises(status):
     client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
     with pytest.raises(SourceError, match=str(status)):
         github.search(client, terms(["a", "b"]), 0)
 
 
+def failing(topic, answer):
+    """질의 하나만 늘 실패하는 API."""
+
+    def handler(request):
+        name = request.url.params["q"].split()[0].removeprefix("topic:")
+        if name != topic:
+            return page(repo(f"o/{name}"))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(502),
+        httpx.ConnectTimeout("x"),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, text="{}"),
+    ],
+)
+def test_one_failing_query_does_not_block_the_source(answer):
+    """늘 실패하는 질의에서 멈추되, 받은 것은 남기고 다음 실행은 그 뒤부터 한다."""
+    client, calls = make_client(failing("bad", answer))
+    topics = terms(["a", "bad", "c"])
+    first = github.search(client, topics, 0)
+    assert [i.external_id for i in first.items] == ["o/a"]
+    assert (first.succeeded, first.next_offset, first.resume_at) == (1, 2, None)
+    assert first.error.startswith("github: ") and "bad" not in first.error
+    # 장애일 수 있으므로 같은 실행에서 뒤의 질의를 더 보내지 않는다
+    assert not any("topic:c " in c.url.params["q"] for c in calls)
+    second = github.search(client, topics, first.next_offset)
+    assert [i.external_id for i in second.items][:1] == ["o/c"]
+
+
+def test_failed_query_gets_its_turn_again():
+    names = [f"t{i}" for i in range(7)]
+    client, calls = make_client(failing("t1", httpx.Response(502)))
+    first = github.search(client, terms(names), 0)
+    assert (first.succeeded, first.next_offset) == (1, 2)
+    client, calls = make_client(lambda r: page(repo("o/r")))  # 장애가 끝났다
+    second = github.search(client, terms(names), first.next_offset)
+    third = github.search(client, terms(names), second.next_offset)
+    sent = [c.url.params["q"].split()[0].removeprefix("topic:") for c in calls]
+    assert sent == ["t2", "t3", "t4", "t5", "t6", "t0", "t1", "t2", "t3", "t4"]
+    assert second.error is third.error is None and third.next_offset == 5
+
+
+def test_outage_costs_one_query_and_still_moves_on():
+    client, calls = make_client(lambda r: httpx.Response(500))
+    result = github.search(client, terms(["a", "b", "c"]), 2)
+    assert (result.items, result.succeeded, result.next_offset) == ([], 0, 0)
+    assert result.error == "github: HTTP 500"
+    assert len(calls) == 4  # 요청 1 + 재시도 3
+
+
+def test_skipped_and_failed_queries_are_both_reported():
+    answers = [httpx.Response(422)] + [httpx.Response(502)] * 4
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.search(client, terms(["a", "b", "c"]), 0)
+    assert result.error == (
+        "github: 1 of 2 queries skipped (HTTP 422); github: HTTP 502"
+    )
+    assert result.next_offset == 2
+
+
 @pytest.mark.parametrize("body", ["[]", "{}", '{"items": {}}', "<html>"])
-def test_unexpected_body_raises(body):
+def test_unexpected_body_is_an_error(body):
     client, _ = make_client(lambda r: httpx.Response(200, text=body))
-    with pytest.raises(SourceError):
-        github.search(client, terms(["a"]), 0)
+    result = github.search(client, terms(["a"]), 0)
+    assert result.items == [] and result.succeeded == 0 and result.error
 
 
 # --- 상세 조회 ---
