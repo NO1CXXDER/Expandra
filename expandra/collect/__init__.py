@@ -18,11 +18,16 @@
 예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번에서 한도에 걸렸으면 4번은 하지 않는다
 (그 출처의 남은 조회를 멈춘다, §3.1). 2번을 4번보다 먼저 해야 한다. 토큰이 잘못되면 검색은
 실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
+
+arXiv와 Hacker News는 상세 조회가 없고(3번과 4번이 없다) `query_offset`도 쓰지 않는다.
+`arxiv.search()`는 `source_state.last_success_at`을 받아, 오늘(UTC) 이미 성공했으면 부르지 않고
+None을 돌려준다. 이때는 실패도 새 성공도 아니므로 그 출처의 상태를 고치지 않는다.
 """
 
 import hashlib
 import logging
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -60,6 +65,9 @@ class Candidate:
 
     `title`과 `summary`는 받은 그대로다. 정제(`refine/clean.py`)는 저장할 때 한다.
     `metrics`는 `metric_snapshot`의 열 이름으로, 관측에 성공한 값만 넣는다.
+    `links`는 원문(arXiv 초록, HN 글의 링크)에서 찾은 주소 그대로다. `item.links`에는 저장할 때
+    `normalize_url()`로 바꾼 공식 링크만 넣는다. README · 모델 카드의 링크는 여기에 없다.
+    `version`은 검색 응답에 든 버전(arXiv)이다. GitHub 릴리스는 `Detail.release`에 있다.
     """
 
     source: str
@@ -74,6 +82,8 @@ class Candidate:
     extra: dict = field(default_factory=dict)
     published_at: str | None = None
     metrics: dict[str, int] = field(default_factory=dict)
+    links: list[str] = field(default_factory=list)
+    version: "Release | None" = None
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,7 @@ class Document:
 
 @dataclass(frozen=True)
 class Release:
-    """최신 릴리스(`item_version` 한 행)."""
+    """GitHub 최신 릴리스나 arXiv 버전(`item_version` 한 행)."""
 
     tag: str
     published_at: str | None
@@ -284,6 +294,31 @@ def text_value(value) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.encode("utf-8", "replace").decode("utf-8")
+
+
+# 글 속의 주소. LaTeX의 `\url{...}`, 괄호, 따옴표에서 끊는다. 초록에는 `github.com/...`처럼
+# `https://` 없이 적은 주소도 많아 공식 사이트 세 곳은 그것도 찾는다.
+_END = r"""[^\s<>"'`{}|\\^\[\]]+"""
+_URL = re.compile(
+    rf"https?://{_END}"
+    rf"|(?<![\w./@-])(?:www\.)?(?:github\.com|huggingface\.co|arxiv\.org)/{_END}",
+    re.IGNORECASE,
+)
+_LATEX_ESCAPE = re.compile(r"\\([_%#&~])")
+
+
+def find_urls(text: str | None) -> list[str]:
+    """글에서 주소를 나온 순서대로 찾는다. 중복은 빼고, 모두 http · https로 시작한다."""
+    if not text:
+        return []
+    urls: dict[str, None] = {}
+    for url in _URL.findall(_LATEX_ESCAPE.sub(r"\1", text)):
+        url = url.rstrip(".,;:!?)*$")  # 문장 부호와 닫는 괄호가 끝에 붙어 온다
+        if not url.lower().startswith(("http://", "https://")):
+            url = f"https://{url}"
+        if not url.endswith("//"):
+            urls[url] = None
+    return list(urls)
 
 
 def int_value(value) -> int | None:
