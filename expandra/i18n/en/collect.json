@@ -1,0 +1,14 @@
+{
+  "collect.cli.app_help": "Personalized AI technology scout for IT practitioners",
+  "collect.cli.lang_help": "Display language for this run (ko or en). Not saved.",
+  "collect.cli.not_ready": "This command is not implemented yet: {command}",
+  "collect.cli.bad_lang": "Display language must be ko or en: {value}",
+  "collect.cli.schema_error": "Cannot use the database. {error}",
+  "collect.cli.db_path_error": "Rename the database file, then point EXPANDRA_DB at it. {error}",
+  "collect.cli.db_error": "Database error: {error}",
+  "collect.cli.unexpected_error": "Unexpected error: {error}",
+  "collect.sync.help": "Collect new technologies from the four sources once.",
+  "collect.watch.help": "Look for new technologies at the saved scan interval. Press Ctrl+C to stop.",
+  "collect.watch.interval_help": "Scan interval for this run only (e.g. 30m, 2h). The saved interval is not changed.",
+  "collect.watch.bad_interval": "Invalid scan interval: {value}. Use a positive whole number followed by m (minutes) or h (hours), e.g. 15m, 2h"
+}
