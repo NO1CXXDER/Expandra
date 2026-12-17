@@ -429,6 +429,130 @@ def test_github_primary_search_limit_leaves_core_open():
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize(
+    ("retry_after", "reset_in", "resume_in"),
+    [("5", 600, 600), ("900", 600, 900), ("0", 600, 600)],
+)
+def test_latest_of_simultaneous_limits_is_kept(retry_after, reset_in, resume_in):
+    # PR #5 리뷰 2번: retry-after만 보고 6초 뒤에 다시 부르면 안 된다.
+    ft = FakeTime()
+    handler, calls = replies(
+        httpx.Response(
+            403,
+            headers={
+                "retry-after": retry_after,
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": str(int(ft.now) + reset_in),
+            },
+        )
+    )
+    client, _ = make_client("github", handler, ft=ft)
+    start = ft.now
+    for _ in range(2):  # 또 불러도 서버로 나가지 않는다
+        with pytest.raises(RateLimited) as exc:
+            client.get(GH, fixture="s.json", bucket="search")
+        assert exc.value.resume_at == start + resume_in
+    assert len(calls) == 1 and ft.sleeps == []
+
+
+def test_short_simultaneous_limits_wait_once_for_the_later_one():
+    ft = FakeTime()
+    handler, calls = replies(
+        httpx.Response(
+            403,
+            headers={
+                "retry-after": "5",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": str(int(ft.now) + 40),
+            },
+        ),
+        httpx.Response(200, text="ok"),
+    )
+    client, _ = make_client("github", handler, ft=ft)
+    assert client.get(GH, fixture="s.json", bucket="search").text == "ok"
+    assert ft.sleeps == [41.0] and len(calls) == 2
+
+
+def test_reset_time_is_ignored_while_requests_remain():
+    ft = FakeTime()
+    handler, _ = replies(
+        httpx.Response(
+            403,
+            headers={
+                "retry-after": "5",
+                "x-ratelimit-remaining": "40",
+                "x-ratelimit-reset": str(int(ft.now) + 3000),
+            },
+        ),
+        httpx.Response(200, text="ok"),
+    )
+    client, _ = make_client("github", handler, ft=ft)
+    assert client.get(GH, fixture="s.json", bucket="search").text == "ok"
+    assert ft.sleeps == [6.0]
+
+
+def test_retry_after_with_no_requests_left_also_stops_the_other_bucket():
+    # 검색 한도와 2차 한도가 함께 온 경우. 2차 한도는 일반 API에도 걸린다.
+    ft = FakeTime()
+    handler, calls = replies(
+        httpx.Response(
+            403,
+            headers={
+                "retry-after": "300",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": str(int(ft.now) + 1800),
+            },
+        )
+    )
+    client, _ = make_client("github", handler, ft=ft)
+    with pytest.raises(RateLimited) as exc:
+        client.get(GH, fixture="s.json", bucket="search")
+    assert exc.value.resume_at == ft.now + 1800
+    with pytest.raises(RateLimited) as exc:
+        client.get(GH_REPO, fixture="r.md", bucket="core")
+    assert exc.value.resume_at == ft.now + 300
+    assert len(calls) == 1
+
+
+def test_ratelimit_header_with_several_policies_uses_the_latest_exhausted():
+    assert http._exhausted_reset('"a";r=0;t=10, "b";r=0;t=90, "c";r=5;t=300') == 90
+    assert http._exhausted_reset('"api";r=3;t=10') is None
+    assert http._exhausted_reset(None) is None
+
+
+def test_next_allowed_at_tells_when_the_last_success_used_up_the_limit():
+    # PR #5 리뷰: 조회는 성공이지만, 다음에 언제 부를 수 있는지는 알려 준다.
+    handler, _ = replies(
+        httpx.Response(200, text="card", headers={"ratelimit": '"r";r=0;t=180'})
+    )
+    client, ft = make_client("huggingface", handler)
+    assert client.next_allowed_at() is None
+    assert client.get(HF, fixture="m.json").ok
+    assert client.next_allowed_at() == http._utc_text(ft.now + 180)
+    ft.now += 181
+    assert client.next_allowed_at() is None
+
+
+def test_next_allowed_at_is_the_latest_of_all_buckets():
+    ft = FakeTime()
+
+    def used_up(reset_in):
+        reset = str(int(ft.now) + reset_in)
+        return httpx.Response(
+            200, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}
+        )
+
+    handler, _ = replies(used_up(60), used_up(600))
+    client, _ = make_client("github", handler, ft=ft)
+    client.get(GH, fixture="s.json", bucket="search")
+    client.get(GH_REPO, fixture="r.md", bucket="core")
+    assert client.next_allowed_at() == http._utc_text(ft.now + 600)
+
+
+def test_resume_time_is_rounded_up():
+    assert http._utc_text(1_800_000_000.2) == "2027-01-15T08:00:01Z"
+
+
 def test_5xx_retries_do_not_wait_for_the_limit_again_and_again():
     ft = FakeTime()
 

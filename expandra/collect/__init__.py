@@ -12,7 +12,10 @@
    2번에서 찾은 것 가운데 DB에 없는 것. 지난 실행에서 실패한 항목이 늘 앞에 오면 새 항목
    차례가 오지 않을 수 있으므로 순서를 섞거나 뒤로 보낸다.
 4. `fetch_details(...)` → `DetailResult`
-5. `with conn:` 하나로 저장한다.
+5. `client.next_allowed_at()`을 읽고 클라이언트를 닫는다. 모두 성공했어도 마지막 응답에서 한도를
+   다 썼으면 여기에 재개 시각이 있다. 결과의 `resume_at`과 이 값 가운데 늦은 것을
+   `source_state.resume_at`에 적는다.
+6. `with conn:` 하나로 저장한다.
 
 2번에서 `SourceError`가 나오면 그 출처는 실패한 것이고 아무것도 쓰지 않는다. 한도 초과는
 예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번에서 한도에 걸렸으면 4번은 하지 않는다
@@ -99,9 +102,13 @@ class Release:
 
 @dataclass(frozen=True)
 class Detail:
-    """상세 조회를 마친 항목. 없는 것은 None이다(실패가 아니다, §3.1)."""
+    """상세 조회 결과. 없는 것은 None이다(실패가 아니다, §3.1).
 
-    checked_at: str  # item.detail_checked_at
+    `checked_at`이 None이면 일부만 받은 것이다(README는 받고 릴리스는 한도에 걸린 경우). 받은
+    원문은 저장하고 `detail_checked_at`은 비워 둔다. 다음 실행에서 이 항목부터 다시 조회한다.
+    """
+
+    checked_at: str | None  # item.detail_checked_at
     document: Document | None = None
     release: Release | None = None
 
@@ -117,7 +124,10 @@ class SearchResult:
 
 @dataclass(frozen=True)
 class DetailResult:
-    """`details`에 없는 항목은 조회를 마치지 못한 것이다. `detail_checked_at`을 비워 둔다."""
+    """`details`에 없거나 `checked_at`이 None인 항목은 조회를 마치지 못한 것이다.
+
+    그런 항목은 `detail_checked_at`을 비워 둔다.
+    """
 
     details: dict[str, Detail]  # external_id → 결과
     resume_at: str | None = None
@@ -222,12 +232,22 @@ def run_search(
 # --- 상세 조회(§3.1) --------------------------------------------------------------
 
 
+class DetailInterrupted(SourceError):
+    """상세 조회 도중 멈췄지만 먼저 받은 것이 있다. `run_details()`가 받아 처리한다."""
+
+    def __init__(self, received: Detail, cause: SourceError) -> None:
+        super().__init__(str(cause))
+        self.received = received
+        self.cause = cause
+
+
 def run_details(
     source: str, external_ids: list[str], fetch_one: Callable[[str], Detail]
 ) -> DetailResult:
     """항목마다 `fetch_one`을 부른다. 한도에 걸리면 멈추고 남은 것은 다음 실행으로 미룬다.
 
     항목 하나의 실패로 이미 받은 것을 버리지 않는다. 연달아 실패하면 장애로 보고 멈춘다.
+    한 항목 안에서 먼저 받은 원문도 남긴다(`DetailInterrupted`).
     """
     details: dict[str, Detail] = {}
     error = None
@@ -236,18 +256,22 @@ def run_details(
     for external_id in external_ids:
         try:
             details[external_id] = fetch_one(external_id)
-        except RateLimited as exc:
-            return DetailResult(details, exc.resume_at_utc, error, failed)
-        except SourceError as exc:
-            error = str(exc)
-            failed.append(external_id)
-            in_a_row += 1
-            log.warning("상세 조회를 마치지 못했습니다: %s", error)
-            if in_a_row >= _MAX_DETAIL_FAILURES:
-                log.warning("%s: 남은 상세 조회를 다음 실행으로 미룹니다.", source)
-                break
-        else:
             in_a_row = 0
+            continue
+        except DetailInterrupted as exc:
+            details[external_id] = exc.received
+            problem = exc.cause
+        except SourceError as exc:
+            problem = exc
+        if isinstance(problem, RateLimited):
+            return DetailResult(details, problem.resume_at_utc, error, failed)
+        error = str(problem)
+        failed.append(external_id)
+        in_a_row += 1
+        log.warning("상세 조회를 마치지 못했습니다: %s", error)
+        if in_a_row >= _MAX_DETAIL_FAILURES:
+            log.warning("%s: 남은 상세 조회를 다음 실행으로 미룹니다.", source)
+            break
     return DetailResult(details, None, error, failed)
 
 

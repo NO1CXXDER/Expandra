@@ -31,6 +31,8 @@ def repo(full_name="owner/repo", **over):
         "homepage": "https://example.com",
         "stargazers_count": 120,
         "forks_count": 7,
+        "private": False,
+        "visibility": "public",
         "fork": False,
         "archived": False,
         "created_at": "2026-11-01T09:00:00Z",
@@ -77,7 +79,9 @@ def terms(topics=(), keywords=()):
 def test_query_text_follows_the_spec():
     client, calls = make_client(lambda r: page(repo()))
     github.search(client, terms(["llm"], ["language model"]), 0)
-    common = "fork:false archived:false created:>=2026-09-18"  # 12/17의 90일 전
+    common = (
+        "is:public fork:false archived:false created:>=2026-09-18"  # 12/17의 90일 전
+    )
     assert [c.url.params["q"] for c in calls] == [
         f"topic:llm {common}",
         f'"language model" in:name,description {common}',
@@ -360,8 +364,9 @@ def test_absent_readme_and_release_is_not_a_failure(status):
     assert detail.checked_at == NOW and result.error is None
 
 
-def test_detail_rate_limit_leaves_unfinished_items_out():
-    # 두 번째 저장소는 README만 받고 한도에 걸렸다. 조회를 마치지 못한 것으로 남긴다.
+def test_detail_rate_limit_keeps_the_readme_but_not_as_checked():
+    # 두 번째 저장소는 README만 받고 한도에 걸렸다. 원문은 남기되 조회를 마친 것으로 보지 않는다
+    # (PR #5 리뷰, §3.1의 "이미 받은 것은 저장").
     answers = [
         httpx.Response(200, text="one"),
         httpx.Response(404),
@@ -370,9 +375,35 @@ def test_detail_rate_limit_leaves_unfinished_items_out():
     ]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
     result = github.fetch_details(client, ["o/one", "o/two", "o/three"])
-    assert list(result.details) == ["o/one"]
+    assert list(result.details) == ["o/one", "o/two"]
+    assert result.details["o/one"].checked_at == NOW
+    two = result.details["o/two"]
+    assert two.document.body == "two"
+    assert two.checked_at is None and two.release is None
     assert result.resume_at == "2027-01-15T08:30:00Z"
+    assert result.failed == [] and result.error is None
     assert len(calls) == 4
+
+
+def test_readme_is_kept_when_the_release_lookup_fails():
+    def handler(request):
+        if request.url.path.endswith("/readme"):
+            return httpx.Response(200, text=f"readme of {request.url.path}")
+        return httpx.Response(500)
+
+    client, _ = make_client(handler)
+    result = github.fetch_details(client, [f"o/r{i}" for i in range(5)])
+    # 연달아 3번 실패하면 멈추는 규칙은 그대로다.
+    assert list(result.details) == result.failed == ["o/r0", "o/r1", "o/r2"]
+    assert all(d.document and d.checked_at is None for d in result.details.values())
+    assert "HTTP 500" in result.error
+
+
+def test_nothing_is_kept_when_there_was_no_readme():
+    answers = [httpx.Response(404), limited()]
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.fetch_details(client, ["o/r"])
+    assert result.details == {} and result.resume_at is not None
 
 
 def test_one_broken_repository_does_not_lose_the_others():
@@ -405,6 +436,49 @@ def test_outage_stops_after_three_failures_in_a_row():
     result = github.fetch_details(client, [f"o/r{i}" for i in range(20)])
     assert result.details == {}
     assert len(calls) == 3 * 4  # 저장소 3개 × (요청 1 + 재시도 3)
+
+
+# --- 공개 저장소만(기획서 §6.1, PR #5 리뷰 1번) ---
+
+
+def test_every_query_asks_for_public_repositories():
+    client, calls = make_client(lambda r: page(repo()))
+    github.search(client, {"github_topics": ["llm"], "keywords": ["ai agent"]}, 0)
+    assert len(calls) == 2
+    assert all("is:public" in c.url.params["q"].split() for c in calls)
+
+
+def test_only_public_repositories_become_candidates():
+    unknown = repo("o/unknown")
+    del unknown["private"]
+    no_visibility = repo("o/old")
+    del no_visibility["visibility"]
+    client, _ = make_client(
+        lambda r: page(
+            repo("o/public"),
+            repo("o/private", private=True, visibility="private"),
+            repo("o/internal", private=True, visibility="internal"),
+            repo("o/odd", private=False, visibility="internal"),
+            repo("o/text", private="false"),
+            unknown,
+            no_visibility,
+        )
+    )
+    result = github.search(client, {"github_topics": ["llm"], "keywords": []}, 0)
+    assert [i.external_id for i in result.items] == ["o/public", "o/old"]
+
+
+def test_authenticated_responses_are_never_recorded():
+    # 기록은 응답을 읽기 전에 하므로, 토큰을 쓰면 비공개 자료가 저장본에 남을 수 있다.
+    seen = []
+    with pytest.raises(ValueError, match="token"):
+        SourceClient(
+            "github",
+            token="x" * 20,
+            offline=False,
+            recorder=lambda name, r: seen.append(name),
+        )
+    assert seen == []
 
 
 # --- 토큰 · 오프라인 모드 ---
