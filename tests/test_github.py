@@ -744,3 +744,18 @@ def test_refresh_never_sends_a_bad_name():
     client, calls = make_client(refresh_api({}))
     result = github.refresh(client, ["../x", "a/b/c"], release_only={"a/b/c"})
     assert result.failed == ["../x", "a/b/c"] and calls == []
+
+
+def test_unreadable_fixture_error_has_no_search_term(tmp_path, monkeypatch, caplog):
+    """오류 글은 sync_run.errors에 남는다. 저장본 이름에는 검색어가 들어 있다(§5.1)."""
+    api = tmp_path / "api" / "day1" / "github"
+    api.mkdir(parents=True)
+    (api / "search__topic__myterm.json").write_bytes(b"\xff\xfe")
+    (api / "repo__o__myrepo.json").write_bytes(b"\xff\xfe")
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    with github.open_client() as client:
+        found = github.search(client, terms(["myterm"]), 0)
+        refreshed = github.refresh(client, ["o/myrepo"])
+    assert found.error == refreshed.error == "github: unreadable fixture"
+    assert "myterm" not in caplog.text and "myrepo" not in caplog.text
