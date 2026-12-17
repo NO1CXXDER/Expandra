@@ -1,0 +1,8 @@
+{
+  "ui.cli.not_ready": "This command is not implemented yet: {command}",
+  "ui.init.help": "Register your fields of interest, development environment, display language and default scan interval.",
+  "ui.trends.help": "Rank technologies that match your interests.",
+  "ui.trends.limit_help": "Number of technologies to show",
+  "ui.show.help": "Show compatibility, setup instructions and a summary for one technology.",
+  "ui.show.id_help": "Technology ID"
+}

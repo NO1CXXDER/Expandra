@@ -1,0 +1,17 @@
+{
+  "models": [
+    {
+      "id": "qwen3-4b-q4_k_m",
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF",
+      "license": "Apache-2.0",
+      "size": 0,
+      "sha256": ""
+    }
+  ],
+  "llama_server": {
+    "build": "",
+    "url": "https://github.com/ggml-org/llama.cpp/releases",
+    "args": ["--jinja"]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "ui.cli.not_ready": "아직 구현되지 않은 명령입니다: {command}",
+  "ui.init.help": "관심 분야, 개발 환경, 화면 언어, 기본 탐색 주기를 등록합니다.",
+  "ui.trends.help": "관심사에 맞는 기술 순위를 보입니다.",
+  "ui.trends.limit_help": "보일 기술 수",
+  "ui.show.help": "기술 하나의 호환성, 설치 안내, 요약을 보입니다.",
+  "ui.show.id_help": "기술 ID"
+}
