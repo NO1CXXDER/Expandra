@@ -2,12 +2,14 @@
 
 - `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
 - `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다.
+- `refresh()`: 이미 저장한 저장소의 지표와 최신 릴리스를 다시 조회한다.
 
 DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
 
 import logging
 import re
+from collections.abc import Collection
 from datetime import timedelta
 
 from expandra.collect import (
@@ -16,6 +18,8 @@ from expandra.collect import (
     DetailInterrupted,
     DetailResult,
     Query,
+    Refresh,
+    RefreshResult,
     Release,
     SearchResult,
     fetch_document,
@@ -23,6 +27,7 @@ from expandra.collect import (
     parse_items,
     present,
     run_details,
+    run_refresh,
     run_search,
     text_list,
     text_value,
@@ -211,3 +216,61 @@ def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None
     if url and not url.startswith("https://github.com/"):
         url = None
     return Release(tag=tag, published_at=time_value(data.get("published_at")), url=url)
+
+
+# --- 지표 갱신 ------------------------------------------------------------------
+
+
+def refresh(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    release_only: Collection[str] = (),
+) -> RefreshResult:
+    """저장된 저장소의 지표와 최신 릴리스를 다시 조회한다(§3.1 "지표 기록과 갱신").
+
+    `release_only`: 이번 실행의 검색에서 이미 본 저장소. 지표와 공개 여부를 방금 확인했으므로
+    릴리스만 조회한다.
+    """
+    return run_refresh(
+        SOURCE,
+        external_ids,
+        lambda name: _refresh_one(client, name, release_only=name in release_only),
+    )
+
+
+def _refresh_one(
+    client: SourceClient, full_name: str, *, release_only: bool
+) -> Refresh:
+    if not _FULL_NAME.fullmatch(full_name):
+        raise SourceError(f"{SOURCE}: bad repository name")
+    if release_only:
+        release = fetch_latest_release(client, full_name)
+        return Refresh(detail=Detail(now_utc(), release=release))
+    # 이름을 바꾸거나 옮긴 저장소는 301이 오고, 클라이언트가 같은 호스트 안에서 따라간다. 그때
+    # 응답의 full_name은 새 이름이다.
+    response = client.get(
+        f"{API}/repos/{full_name}",
+        headers=_JSON,
+        fixture=fixture_name("repo", full_name, ext="json"),
+        bucket="core",
+    )
+    if response.status == 401:  # 저장소가 아니라 토큰의 문제다
+        raise SourceError(f"{SOURCE}: HTTP 401")
+    if not present(response):
+        return (
+            Refresh()
+        )  # 지워졌거나 비공개로 바뀌었다. GitHub는 둘을 구분해 주지 않는다
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    # 토큰에 권한이 있으면 비공개 저장소도 200으로 온다. parse_repo()가 is_public()을 확인하고,
+    # 공개가 아니면(보관 저장소도) 릴리스를 포함해 더 읽지 않는다.
+    item = parse_repo(data, now_utc())
+    if item is None:
+        return Refresh()
+    try:
+        release = fetch_latest_release(client, item.external_id)
+    except SourceError as exc:  # 한도 초과(RateLimited) 포함. 받은 지표는 남긴다
+        raise DetailInterrupted(Refresh(item), exc) from None
+    return Refresh(item, Detail(now_utc(), release=release))

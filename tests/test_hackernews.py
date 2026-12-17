@@ -322,3 +322,44 @@ def test_offline_mode_reads_fixtures(tmp_path, monkeypatch):
         result = hn.search(client, TERMS)
     assert [i.external_id for i in result.items] == ["1"]
     assert "1 stories failed" in result.error  # 2번 글의 저장본이 빠진 것을 알린다
+
+
+# --- 지표 갱신(§3.1 "지표 기록과 갱신") ------------------------------------------------
+
+
+def test_refresh_reads_score_and_comments():
+    server = Server(stories={7: story(7, score=300, descendants=90)})
+    got = hn.refresh(server.client, ["7"]).refreshed["7"]
+    assert got.item.metrics == {"points": 300, "comments": 90}
+    assert got.item.captured_at == NOW and not got.gone
+    assert server.paths == ["item/7"]  # 목록은 다시 부르지 않는다
+
+
+@pytest.mark.parametrize("change", [None, {"deleted": True}, {"dead": True}])
+def test_refresh_of_a_removed_story(change):
+    body = None if change is None else story(7, **change)
+    result = hn.refresh(Server(stories={7: body}).client, ["7"])
+    assert result.refreshed["7"].gone
+    assert result.failed == [] and result.error is None
+
+
+def test_refresh_failures():
+    broken = {f"item/{i}": httpx.Response(404) for i in (1, 3, 4, 5)}
+    result = hn.refresh(Server(override=broken).client, ["1", "2", "3", "4", "5", "6"])
+    assert list(result.refreshed) == ["2"]
+    assert result.failed == ["1", "3", "4", "5"]  # 연달아 3번 실패하면 멈춘다
+    assert result.error == "hackernews: HTTP 404"
+
+
+def test_refresh_limit_stops_the_rest():
+    limited = httpx.Response(429, headers={"retry-after": "1800"})
+    server = Server(override={"item/2": limited})
+    result = hn.refresh(server.client, ["1", "2", "3"])
+    assert list(result.refreshed) == ["1"]
+    assert result.resume_at == "2027-01-15T08:30:00Z" and server.opened() == [1, 2]
+
+
+def test_refresh_never_sends_a_bad_id():
+    server = Server()
+    assert hn.refresh(server.client, ["0", "x/../1"]).failed == ["0", "x/../1"]
+    assert server.paths == []

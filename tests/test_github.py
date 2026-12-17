@@ -513,3 +513,166 @@ def test_offline_mode_reads_search_docs_and_release(tmp_path, monkeypatch):
     assert [i.external_id for i in found.items] == [name]
     assert details[name].document.body == "# 표본"
     assert details[name].release.tag == "v1.0.0"
+
+
+# --- 지표 갱신(§3.1 "지표 기록과 갱신") ------------------------------------------------
+
+
+def refresh_api(repos, release=None):
+    """`/repos/{이름}`과 최신 릴리스. repos는 이름 → 저장소 정보나 응답. 없으면 404."""
+
+    def handler(request):
+        name = "/".join(request.url.path.split("/")[2:4])
+        if request.url.path.endswith("/releases/latest"):
+            return (release or {}).get(name, httpx.Response(200, json=RELEASE))
+        answer = repos.get(name, httpx.Response(404))
+        if isinstance(answer, httpx.Response):
+            return answer
+        return httpx.Response(200, json=answer)
+
+    return handler
+
+
+def paths(calls):
+    return [c.url.path for c in calls]
+
+
+def moved(location="https://api.github.com/repositories/7"):
+    return httpx.Response(301, headers={"location": location})
+
+
+def test_refresh_reads_the_repository_then_the_release():
+    client, calls = make_client(refresh_api({"o/r": repo("o/r", stargazers_count=130)}))
+    result = github.refresh(client, ["o/r"])
+    got = result.refreshed["o/r"]
+    assert got.item.metrics == {"stars": 130, "forks": 7}
+    assert got.item.captured_at == NOW
+    assert got.detail.release.tag == "v1.2.0"
+    assert got.detail.checked_at == NOW and got.detail.document is None
+    assert not got.gone
+    assert (result.resume_at, result.error, result.failed) == (None, None, [])
+    assert paths(calls) == ["/repos/o/r", "/repos/o/r/releases/latest"]
+    assert all(c.headers["accept"] == "application/vnd.github+json" for c in calls)
+
+
+def test_refresh_without_a_release():
+    api = refresh_api({"o/r": repo("o/r")}, {"o/r": httpx.Response(404)})
+    client, _ = make_client(api)
+    got = github.refresh(client, ["o/r"]).refreshed["o/r"]
+    assert got.item is not None
+    assert got.detail.release is None and got.detail.checked_at == NOW
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        repo("o/r", private=True, visibility="private"),
+        repo("o/r", private=True, visibility="internal"),
+        repo("o/r", visibility="internal"),
+        {k: v for k, v in repo("o/r").items() if k != "private"},
+        repo("o/r", archived=True),
+        httpx.Response(404),
+        httpx.Response(403, json={"message": "Repository access blocked"}),
+        httpx.Response(451),
+    ],
+)
+def test_refresh_reads_nothing_more_when_no_longer_public(answer):
+    # PR #5 리뷰: 공개 저장소로 확인되지 않으면 릴리스를 포함해 아무것도 더 부르지 않는다.
+    client, calls = make_client(refresh_api({"o/r": answer}))
+    result = github.refresh(client, ["o/r"])
+    got = result.refreshed["o/r"]
+    assert got.gone and got.item is None and got.detail is None
+    assert result.failed == [] and result.error is None
+    assert paths(calls) == ["/repos/o/r"]
+
+
+def test_refresh_with_a_bad_token_is_a_failure():
+    # 401을 '없음'으로 보면 토큰 하나 때문에 모든 저장소가 사라진 것이 된다.
+    client, calls = make_client(lambda r: httpx.Response(401))
+    result = github.refresh(client, ["o/a", "o/b", "o/c", "o/d"])
+    assert result.refreshed == {} and result.failed == ["o/a", "o/b", "o/c"]
+    assert result.error == "github: HTTP 401" and len(calls) == 3
+
+
+def test_refresh_follows_a_moved_repository():
+    def handler(request):
+        if request.url.path == "/repos/old/name":
+            return moved()
+        if request.url.path == "/repositories/7":
+            return httpx.Response(200, json=repo("new/name"))
+        assert request.url.path == "/repos/new/name/releases/latest"
+        return httpx.Response(200, json=RELEASE)
+
+    client, _ = make_client(handler)
+    got = github.refresh(client, ["old/name"]).refreshed["old/name"]
+    assert got.item.external_id == "new/name"
+    assert got.detail.release.tag == "v1.2.0"
+
+
+def test_refresh_moved_and_made_private_reads_no_release():
+    def handler(request):
+        if request.url.path == "/repos/old/name":
+            return moved()
+        assert request.url.path == "/repositories/7"
+        return httpx.Response(200, json=repo("new/name", private=True))
+
+    client, calls = make_client(handler)
+    assert github.refresh(client, ["old/name"]).refreshed["old/name"].gone
+    assert len(calls) == 2
+
+
+def test_refresh_does_not_follow_a_redirect_to_another_host():
+    client, calls = make_client(lambda r: moved("https://example.test/x"))
+    result = github.refresh(client, ["o/r"])
+    assert result.failed == ["o/r"] and result.refreshed == {}
+    assert len(calls) == 1
+
+
+def test_refresh_keeps_metrics_when_the_release_hits_the_limit():
+    repos = {name: repo(name) for name in ("o/a", "o/b", "o/c")}
+    client, calls = make_client(refresh_api(repos, {"o/b": limited()}))
+    result = github.refresh(client, list(repos))
+    assert list(result.refreshed) == ["o/a", "o/b"]
+    b = result.refreshed["o/b"]
+    assert b.item.metrics and b.detail is None and not b.gone
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+    assert result.failed == [] and result.error is None
+    assert "/repos/o/c" not in paths(calls)
+
+
+def test_refresh_keeps_metrics_when_the_release_lookup_fails():
+    repos = {name: repo(name) for name in ("o/a", "o/b")}
+    client, _ = make_client(refresh_api(repos, {"o/a": httpx.Response(500)}))
+    result = github.refresh(client, list(repos))
+    assert result.refreshed["o/a"].item and result.refreshed["o/a"].detail is None
+    assert result.refreshed["o/b"].detail is not None
+    assert result.failed == ["o/a"] and "HTTP 500" in result.error
+
+
+def test_refresh_stops_after_three_failures_in_a_row():
+    client, calls = make_client(lambda r: httpx.Response(502))
+    result = github.refresh(client, [f"o/r{i}" for i in range(9)])
+    assert result.refreshed == {} and len(result.failed) == 3
+    assert len(calls) == 3 * 4
+
+
+def test_refresh_of_the_release_only():
+    client, calls = make_client(refresh_api({"o/b": repo("o/b")}))
+    result = github.refresh(client, ["o/a", "o/b"], release_only={"o/a"})
+    a = result.refreshed["o/a"]
+    assert a.item is None and a.detail.release.tag == "v1.2.0" and not a.gone
+    assert result.refreshed["o/b"].item is not None
+    assert "/repos/o/a" not in paths(calls)
+
+
+@pytest.mark.parametrize("body", ["[]", "{}", "null", "<html>"])
+def test_refresh_unexpected_body_is_a_failure(body):
+    client, _ = make_client(lambda r: httpx.Response(200, text=body))
+    result = github.refresh(client, ["o/r"])
+    assert result.refreshed == {} and result.failed == ["o/r"]
+
+
+def test_refresh_never_sends_a_bad_name():
+    client, calls = make_client(refresh_api({}))
+    result = github.refresh(client, ["../x", "a/b/c"], release_only={"a/b/c"})
+    assert result.failed == ["../x", "a/b/c"] and calls == []

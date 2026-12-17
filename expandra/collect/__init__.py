@@ -25,6 +25,9 @@
 arXiv와 Hacker News는 상세 조회가 없고(3번과 4번이 없다) `query_offset`도 쓰지 않는다.
 `arxiv.search()`는 `source_state.last_success_at`을 받아, 오늘(UTC) 이미 성공했으면 부르지 않고
 None을 돌려준다. 이때는 실패도 새 성공도 아니므로 그 출처의 상태를 고치지 않는다.
+
+이미 저장한 항목의 지표는 `refresh(...)` → `RefreshResult`로 다시 조회한다(§3.1 "지표 기록과
+갱신"). 무엇을 몇 건 갱신할지 고르고 저장하는 일은 `monitor/refresh.py`가 한다. arXiv에는 없다.
 """
 
 import hashlib
@@ -145,6 +148,37 @@ class DetailResult:
     failed: list[str] = field(default_factory=list)  # 그렇게 실패한 항목
 
 
+@dataclass(frozen=True)
+class Refresh:
+    """저장된 항목 하나를 다시 조회한 결과.
+
+    `item`은 새로 관측한 값이다. GitHub는 최신 릴리스를 확인했으면 `detail`도 있다(원문은 없다).
+    둘 다 없으면 더는 수집할 수 없는 항목이다(`gone`): 지워짐, 비공개로 바뀜, 보관됨, 숨겨진 글.
+    실패가 아니며, 새로 저장할 것도 없다.
+
+    `item.external_id`는 출처가 알려 준 지금 이름이다. 이름이 바뀐 저장소나 모델이면 물어본
+    이름과 다르다.
+    """
+
+    item: Candidate | None = None
+    detail: Detail | None = None
+
+    @property
+    def gone(self) -> bool:
+        return self.item is None and self.detail is None
+
+
+@dataclass(frozen=True)
+class RefreshResult:
+    """`DetailResult`와 같은 규칙이다. 지표는 받고 릴리스 조회에 실패한 저장소는 `refreshed`와
+    `failed` 양쪽에 있다."""
+
+    refreshed: dict[str, Refresh]  # 물어본 external_id → 결과
+    resume_at: str | None = None
+    error: str | None = None
+    failed: list[str] = field(default_factory=list)
+
+
 # --- 질의 순환과 합산(§3.1) --------------------------------------------------------
 
 
@@ -245,14 +279,14 @@ def run_search(
 class DetailInterrupted(SourceError):
     """상세 조회 도중 멈췄지만 먼저 받은 것이 있다. `run_details()`가 받아 처리한다."""
 
-    def __init__(self, received: Detail, cause: SourceError) -> None:
+    def __init__(self, received: "Detail | Refresh", cause: SourceError) -> None:
         super().__init__(str(cause))
         self.received = received
         self.cause = cause
 
 
 def run_details(
-    source: str, external_ids: list[str], fetch_one: Callable[[str], Detail]
+    source: str, external_ids: list[str], fetch_one: "Callable[[str], Detail | Refresh]"
 ) -> DetailResult:
     """항목마다 `fetch_one`을 부른다. 한도에 걸리면 멈추고 남은 것은 다음 실행으로 미룬다.
 
@@ -283,6 +317,14 @@ def run_details(
             log.warning("%s: 남은 상세 조회를 다음 실행으로 미룹니다.", source)
             break
     return DetailResult(details, None, error, failed)
+
+
+def run_refresh(
+    source: str, external_ids: list[str], fetch_one: Callable[[str], Refresh]
+) -> RefreshResult:
+    """저장된 항목을 하나씩 다시 조회한다. 멈추고 남기는 규칙은 `run_details()` 그대로다."""
+    result = run_details(source, external_ids, fetch_one)
+    return RefreshResult(result.details, result.resume_at, result.error, result.failed)
 
 
 def present(response: Response) -> bool:
