@@ -2,8 +2,9 @@
 
 | 항목 | 내용 |
 |---|---|
-| 버전 | 0.6 |
+| 버전 | 0.8 |
 | 작성일 | 2026-12-16 |
+| 수정일 | 2026-12-17 (0.8: PR #2 리뷰에서 합의한 공유 약속 보완. §3.1, §3.2, §4.1, §4.4, §4.6) |
 | 기준 문서 | 저장소 루트의 `PROJECT_PROPOSAL.md`(기획서, 12/16 검토안)와 이 문서, 두 개뿐이다 |
 | 두 문서의 역할 | 기획서는 **무엇을** 만들지(기능, 명령, 출처, 원칙)를 정한다. 이 문서는 **어떻게** 만들고 나눌지(해석, 공유 약속, 보안, 협업 규칙)를 정한다 |
 | 충돌할 때 | 기획서가 우선한다. 이 문서를 기획서에 맞게 고친다 |
@@ -124,9 +125,9 @@ tests/
 
 **자료 통합과 버전** (기획서 §7)
 
-- **공식 링크 정규화**: `normalize_url()`(§4.4) 하나로 한다.
-  - `github.com/소유자/저장소`(소문자, `.git` · 끝 `/` · 쿼리 제거), `huggingface.co/소유자/모델`, `arxiv.org/abs/번호`(버전 제거). 이 셋이 아니면 `None`이다.
-  - HN 글만 있는 기술은 `news.ycombinator.com/item?id=<id>`를 대표 링크로 쓴다.
+- **공식 링크 정규화**: `normalize_url()`(§4.4) 하나로 한다. 결과는 `https://`로 시작하는 전체 주소이고, 두 쪽 모두 이 결과끼리 비교한다.
+  - `https://github.com/소유자/저장소`(소문자, `.git` · 끝 `/` · 쿼리 제거), `https://huggingface.co/소유자/모델`, `https://arxiv.org/abs/번호`(버전 제거). `http://`나 `www.`로 적힌 주소도 이 형식으로 바꾼다. 이 셋이 아니면 `None`이다.
+  - HN 글만 있는 기술은 `https://news.ycombinator.com/item?id=<id>`를 대표 링크로 쓴다. 이 주소는 `normalize_url()`을 거치지 않고 HN 글 id로 만든다.
 - **항목의 링크**: 항목 원문(README, 모델 카드, 초록, HN 글의 링크)에서 찾은 공식 링크를 정규화해 `item.links`에 저장한다. 묶기와 B의 '공식 확인'(§3.2)에 쓴다.
 - **동일 기술**: 같은 출처와 고유 ID를 가진 항목은 기존 자료를 갱신한다. 출처가 다르면 두 문서가 서로를 같은 프로젝트의 자료로 명시하고 양쪽 링크가 상대 항목의 정규화된 공식 주소와 일치할 때만 같은 기술(`tech`)로 묶는다.
 - **관련 자료**: 비교 대상·의존성·단순 인용은 `item.links`로 연결하되 기술 ID를 분리한다. HF의 `arxiv:` 태그나 단방향 링크만으로는 병합하지 않는다. 관련 자료의 지표·실행 조건·설치 절차는 서로 섞지 않는다.
@@ -178,9 +179,12 @@ tests/
   - `watch --interval 30m`은 이번 실행에만 30분 주기를 사용하며 저장값을 바꾸지 않는다. arXiv는 같은 UTC 날짜의 결과를 재사용한다.
   - `--interval` 값은 `init`과 같은 형식으로 검사한다. 잘못된 값은 사용법을 표시하고 거절한다.
   - Ctrl+C로 끝낸다.
-- **동시 실행 막기**(`store/lock.py`): 수집은 DB 파일 옆 `sync.lock`을 잡고 한다. 잠금 파일에는 PID와 시작 시각을 적는다.
+- **동시 실행 막기**(`store/lock.py`): 수집은 DB 파일 옆 `sync.lock.guard`를 잠그고 한다. `sync.lock`에는 PID와 시작 시각을 적는다.
   - 이미 잠겨 있으면 `sync`는 "다른 수집이 실행 중"을 보이고 종료 코드 1로 끝나고, `watch`는 그 주기를 건너뛴다.
-  - 잠금 파일의 PID가 살아 있지 않으면(psutil로 확인) 지우고 진행한다.
+  - 잠금 자체는 DB 파일 옆 `sync.lock.guard`에 건 OS 파일 잠금이고(Windows `msvcrt`, macOS · Linux `fcntl`), 수집이 끝날 때까지 쥔다. OS 잠금은 프로세스가 끝나면 풀리므로, 죽은 프로세스의 잠금이 남지 않고 PID가 살아 있는지 확인해 지울 필요가 없다. 오래된 잠금을 지우다가 다른 쪽이 방금 잡은 잠금까지 지우는 경합도 생기지 않는다.
+  - `sync.lock`은 누가 언제 잡았는지 적는 안내 파일이고, 수집이 끝나면 지운다. 남아 있으면 다음 수집이 덮어쓴다. 같은 이름의 다른 파일(예: 예전에 쓰던 DB)이나 링크가 있으면 경고만 남기고 건드리지 않는다. `sync.lock.guard`는 지우지 않는다.
+  - DB 파일은 이 두 파일과 같을 수 없다. `EXPANDRA_DB`가 둘 중 하나를 가리키면(링크, 대소문자만 다른 이름 포함) `connect()`와 수집이 아무것도 쓰기 전에 멈추고 DB 파일 이름을 바꾸라고 알린다. 종료 코드는 2다.
+  - 잠금을 쓸 수 없거나(폴더 권한 등) DB에 쓰지 못하면 잠금 경합이 아니라 오류다. `sync`와 `watch` 모두 종료 코드 2로 끝난다.
 - **알림**: 수집이 끝나면 새 기술(이번 실행에서 처음 생긴 기술)과 새 버전(위 조건을 만족하는 새 릴리스 태그)을 찾는다. 이것을 `filter_relevant`로 걸러 터미널에 보이고 `alert`에 기록한다.
 - 출처별로, 그 출처의 이전 성공 기록(`source_state.last_success_at`)이 없으면 그 출처에서 생긴 새 기술은 알리지 않는다. 처음 수집할 때는 모든 것이 새것이기 때문이다. 첫 실행에서 실패한 출처도, 나중에 처음 성공할 때 같은 규칙을 따른다.
 
@@ -313,7 +317,7 @@ tests/
   - OS와 메모리: 자동으로 감지한 뒤 사용자에게 확인받는다.
   - 로컬 실행 조건: 가속 장치(없음 · NVIDIA · Apple Silicon)와 외부 API 허용 여부. 기본은 허용하지 않음이다.
   - 화면 언어
-  - 기본 탐색 주기(필수): 양의 정수와 단위 `m`(분) 또는 `h`(시간)를 입력받는다. 예: `15m`, `2h`. 빈 값이나 형식 오류는 다시 묻고, 분으로 환산해 `set_setting`으로 SQLite에 저장한다. `--yes`에서는 주기가 누락되거나 잘못되면 오류를 표시하고 종료한다.
+  - 기본 탐색 주기(필수): 양의 정수와 단위 `m`(분) 또는 `h`(시간)를 입력받는다. 예: `15m`, `2h`. 검사와 분 환산은 `parse_interval()`(§4.4)로 한다. 빈 값이나 형식 오류는 다시 묻고, 분으로 환산해 `set_setting`으로 SQLite에 저장한다. `--yes`에서는 주기가 누락되거나 잘못되면 오류를 표시하고 종료한다.
   - `llama-server` 실행 파일과 모델 파일 경로(선택)
 - 옵션 없이 실행하면 하나씩 묻는다. 시험과 수용 시나리오를 위해 모든 값을 옵션으로도 받는다: `--field`(여러 번), `--keyword`(여러 번), `--language`(여러 번), `--os`, `--memory`, `--accelerator`, `--allow-remote-api`/`--no-allow-remote-api`, `--ui-lang`, `--interval`, `--server-path`, `--model-path`, `--yes`(확인 생략).
 - 모델 파일을 등록하면 해시를 확인한다(§5.1).
@@ -335,13 +339,13 @@ tests/
 ### 4.1 규칙
 
 1. **고정과 변경**: 아래 내용은 부트스트랩 커밋(§6.2)에 넣어 고정한다. 바꿀 때는 그 변경만 담은 PR을 따로 열고 상대 승인을 받는다.
-2. **실패 처리**: 상대 쪽이 부르는 함수는 예외를 밖으로 던지지 않고, §4.4에 적힌 안전한 값을 돌려주며 경고를 남긴다. 예외는 `connect()` 하나다. DB를 열지 못하면 명령 전체가 멈추는 것이 맞기 때문이다.
+2. **실패 처리**: 상대 쪽이 부르는 함수는 예외를 밖으로 던지지 않고, §4.4에 적힌 안전한 값을 돌려주며 경고를 남긴다. 예외는 `connect()`와 `run_cycle()`의 오류 둘이다. DB를 열거나 쓰지 못하면 명령 전체가 멈추는 것이 맞고, `run_cycle()`은 오류를 잠금 경합(`None`)과 구분해야 하기 때문이다.
 3. **빈 구현**: 부트스트랩의 빈 함수는 상대가 시험할 수 있는 값을 돌려준다. `filter_relevant`는 받은 목록을 그대로, `search_terms`는 `ai_keywords`와 기본 수집 분야의 용어를 돌려준다.
 4. **트랜잭션**
    - 네트워크 요청이나 LLM 호출이 진행되는 동안에는 트랜잭션을 열어 두지 않는다. 다 받은 뒤 `with conn:` 블록 하나로 짧게 쓴다.
    - `sync`는 출처 하나를 다 받으면 그 출처분을 한 트랜잭션으로 저장한다. 실패한 출처는 아무것도 쓰지 않는다.
    - `trends`와 `show`는 요약 저장 말고는 쓰지 않는다. WAL 모드라서 `sync` 도중에도 읽힌다.
-   - 수집이 동시에 두 개 돌지 않도록 DB 파일 옆에 잠금 파일(`sync.lock`)을 둔다(동작은 §3.1).
+   - 수집이 동시에 두 개 돌지 않도록 DB 파일 옆 `sync.lock.guard`에 OS 잠금을 건다. `sync.lock`은 안내 파일이다(동작은 §3.1).
 5. **시간**: DB에는 UTC ISO 8601 문자열(`YYYY-MM-DDTHH:MM:SSZ`)로 저장한다. 출처마다 형식이 달라도(HN은 숫자 타임스탬프) 저장할 때 바꾼다. 화면에서만 현지 시각으로 보인다.
 6. **원문 보존**: README와 모델 카드는 정제하지 않고 원문 그대로 `document`에 저장한다. 설치 절 찾기와 코드 블록 인용에 원문이 필요하기 때문이다. 정제는 제목과 설명에만 한다.
 7. **스키마 버전**: `PRAGMA user_version`에 스키마 버전(처음은 1)을 둔다. 새 DB(버전 0이고 테이블이 없음)는 `connect()`가 `schema.sql`로 만들고, 그러면 버전 1이 된다. 그 밖에 버전이 다르면 사용자에게 알리고 멈춘다. 스키마를 바꾸는 PR은 버전을 올린다.
@@ -530,11 +534,19 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 # expandra/store/settings.py — A
 def get_setting(conn, key: str) -> str: ...               # 없으면 §4.3 기본값
-def set_setting(conn, key: str, value: str) -> None: ...
+def set_setting(conn, key: str, value: str) -> bool: ...
+    # 저장했으면 True. §4.3에 없는 키이거나 저장에 실패하면 경고를 남기고 False(행을 만들지 않는다).
+    # 부르는 쪽 트랜잭션이 열려 있으면 쓰기만 하고 커밋은 부르는 쪽이 한다. 열려 있지 않으면 바로 커밋한다.
+    # 여러 값을 함께 저장하고 실패하면 함께 되돌리려는 쪽(init)은 conn.execute("BEGIN")으로 먼저 연다.
+    # 쓸 때마다 결과를 보고, False면 거기서 멈추고 conn.rollback()으로 전체를 되돌린다.
+    # `with conn:`만으로는 첫 쓰기 전까지 트랜잭션이 열리지 않아, 첫 쓰기가 set_setting이면 바로 커밋된다.
 
 # expandra/common/timeutil.py — A
 def now_utc() -> str: ...                       # 환경 변수 EXPANDRA_NOW가 있으면 그 값(시험용)
 def parse_utc(ts: str) -> datetime | None: ...  # 형식이 틀리면 None과 경고
+def parse_interval(text: str) -> int | None: ...
+    # 탐색 주기("15m", "2h")를 분으로 바꾼다. init과 watch --interval이 함께 쓴다.
+    # 숫자는 1~6자리(0으로 시작하지 않음), 단위는 소문자 m · h. 앞뒤 공백은 무시한다. 그 밖은 None
 
 # expandra/common/text.py — A (두 쪽의 화면 출력이 모두 쓴다)
 def for_terminal(text: str) -> str: ...  # 제어 문자 · ANSI · 서식 문자(Cf) 제거, Rich 마크업 이스케이프
@@ -543,12 +555,14 @@ def for_terminal(text: str) -> str: ...  # 제어 문자 · ANSI · 서식 문�
 def safe_query(text: str) -> str | None: ...  # §5.1 검사를 통과하지 못하면 None
 
 # expandra/refine/merge.py — A (B가 '공식 확인'에 쓴다)
-def normalize_url(url: str) -> str | None: ...  # §3.1 공식 링크 정규화. 세 형식이 아니면 None
+def normalize_url(url: str) -> str | None: ...  # §3.1 공식 링크 정규화. "https://"로 시작하는 전체 주소. 세 형식이 아니면 None
 
 # expandra/monitor/watch.py — A (watch와 수용 시나리오가 부른다)
 def run_cycle(conn, interval_min: int | None = None) -> int | None: ...
     # 주기가 된 출처를 수집 · 갱신 · 알림하고 sync_run id를 돌려준다.
     # interval_min이 None이면 interval.default를 읽고, 값이 있으면 이번 실행에만 사용한다. 다른 수집이 잠금을 잡고 있으면 None
+    # None은 잠금 경합에만 쓴다. DB 오류(sqlite3.Error)와 잠금을 쓸 수 없는 오류(OSError)는
+    # 경고를 남기고 그대로 던진다(§4.1의 2번). 잡은 잠금은 오류가 나도 푼다.
 
 # expandra/data/fields.py — B (A가 HN 관련성에 쓴다)
 def load_fields() -> dict: ...                 # data/fields.json. 읽기 실패 시 {"ai_keywords": [], "fields": {}}
@@ -631,7 +645,7 @@ def register(app: typer.Typer) -> None: ...    # cli/__init__.py가 언어를 �
   3. 표준 출력 · 오류를 UTF-8로 설정
   4. 두 `register` 호출 뒤 실행
 - 기능 코드는 `cli/__init__.py`에 넣지 않는다.
-- **종료 코드**: 성공 0, 사용자가 고칠 수 있는 문제(없는 ID, 프로필 없음, 다른 수집 실행 중) 1, 그 밖의 오류 2.
+- **종료 코드**: 성공 0(인자 없이 `expandra`만 실행하면 도움말을 보이고 0), 사용자가 고칠 수 있는 문제(없는 ID, 프로필 없음, 다른 수집 실행 중) 1, 그 밖의 오류(DB 오류, 사용법 오류 포함) 2.
 - **문자열 파일**: `i18n/ko/collect.json` · `i18n/en/collect.json`은 A가, `ui.json`은 B가 고친다. 영역별로 파일을 나눠, 두 사람이 같은 JSON 파일 끝에 키를 붙이다 생기는 충돌을 막는다.
   - 형식: 중첩 없는 JSON 객체 하나다. 키는 점으로 이은 문자열이고 파일 이름으로 시작한다. 예: `{"collect.sync.done": "{count}건을 수집했습니다"}`.
   - 자리표시자는 Python `str.format`의 이름 붙은 필드(`{count}`)다. `t(key, **kwargs)`는 `템플릿.format(**kwargs)`를 돌려준다.
@@ -892,7 +906,7 @@ git merge origin/main
   - OS 파일: `.DS_Store`, `Thumbs.db`, `desktop.ini`
   - Python: `__pycache__/`, `.venv/`, `.pytest_cache/`, `.ruff_cache/`
   - 비밀값: `.env`
-  - 데이터: `*.db`, `*.sqlite*`, `.expandra/`, `sync.lock`, `*.log`
+  - 데이터: `*.db`, `*.sqlite*`, `.expandra/`, `sync.lock`, `sync.lock.guard`, `*.log`
   - 모델: `*.gguf`
   - 미디어 · 압축: `*.mp4`, `*.mov`, `*.zip`
 - 의존성 잠금 파일 `uv.lock`은 커밋한다.
