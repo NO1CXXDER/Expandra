@@ -1,0 +1,18 @@
+{
+ "models__likes.json": {
+  "ratelimit": "\"api\";r=498;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "models__new.json": {
+  "ratelimit": "\"api\";r=499;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "models__task__automatic-speech-recognition.json": {
+  "ratelimit": "\"api\";r=496;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "models__task__text-generation.json": {
+  "ratelimit": "\"api\";r=497;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ }
+}

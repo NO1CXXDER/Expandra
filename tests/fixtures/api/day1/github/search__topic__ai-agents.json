@@ -1,0 +1,93 @@
+{
+ "total_count": 3,
+ "incomplete_results": false,
+ "items": [
+  {
+   "id": 900000014,
+   "name": "task-orchard",
+   "full_name": "expandra-fixture/task-orchard",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/task-orchard",
+   "description": "Plan and run multi-agent workflows",
+   "fork": false,
+   "created_at": "2026-10-02T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 2810,
+   "language": "Python",
+   "forks_count": 240,
+   "archived": false,
+   "license": {
+    "key": "apache-2.0",
+    "name": "Apache-2.0",
+    "spdx_id": "Apache-2.0"
+   },
+   "topics": [
+    "ai-agents",
+    "llm-agents",
+    "multi-agent-systems"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000015,
+   "name": "tool-relay",
+   "full_name": "expandra-fixture/tool-relay",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/tool-relay",
+   "description": "Typed tool calling for LLM agent loops",
+   "fork": false,
+   "created_at": "2026-10-19T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 1630,
+   "language": "TypeScript",
+   "forks_count": 98,
+   "archived": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "ai-agents",
+    "llm-agents"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000016,
+   "name": "agent-sandbox-lite",
+   "full_name": "expandra-fixture/agent-sandbox-lite",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/agent-sandbox-lite",
+   "description": "Run an AI agent in a throwaway container",
+   "fork": false,
+   "created_at": "2026-11-02T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 980,
+   "language": "Go",
+   "forks_count": 51,
+   "archived": false,
+   "license": {
+    "key": "apache-2.0",
+    "name": "Apache-2.0",
+    "spdx_id": "Apache-2.0"
+   },
+   "topics": [
+    "ai-agents"
+   ],
+   "default_branch": "main"
+  }
+ ]
+}

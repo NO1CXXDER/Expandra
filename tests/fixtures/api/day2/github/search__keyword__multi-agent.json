@@ -1,0 +1,60 @@
+{
+ "total_count": 2,
+ "incomplete_results": false,
+ "items": [
+  {
+   "id": 900000014,
+   "name": "task-orchard",
+   "full_name": "expandra-fixture/task-orchard",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/task-orchard",
+   "description": "Plan and run multi-agent workflows",
+   "fork": false,
+   "created_at": "2026-10-02T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 2967,
+   "language": "Python",
+   "forks_count": 251,
+   "archived": false,
+   "license": {
+    "key": "apache-2.0",
+    "name": "Apache-2.0",
+    "spdx_id": "Apache-2.0"
+   },
+   "topics": [
+    "ai-agents",
+    "llm-agents",
+    "multi-agent-systems"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000017,
+   "name": "negotiation-room",
+   "full_name": "expandra-fixture/negotiation-room",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/negotiation-room",
+   "description": "Multi-agent negotiation experiments",
+   "fork": false,
+   "created_at": "2026-11-25T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 209,
+   "language": "Python",
+   "forks_count": 11,
+   "archived": false,
+   "license": null,
+   "topics": [
+    "multi-agent-systems"
+   ],
+   "default_branch": "main"
+  }
+ ]
+}

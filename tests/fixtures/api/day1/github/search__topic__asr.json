@@ -1,0 +1,64 @@
+{
+ "total_count": 2,
+ "incomplete_results": false,
+ "items": [
+  {
+   "id": 900000004,
+   "name": "meeting-notes",
+   "full_name": "expandra-fixture/meeting-notes",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/meeting-notes",
+   "description": "Speech-to-text notes for long meetings",
+   "fork": false,
+   "created_at": "2026-11-04T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 410,
+   "language": "TypeScript",
+   "forks_count": 25,
+   "archived": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "speech-recognition",
+    "asr"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000005,
+   "name": "tiny-whisper-server",
+   "full_name": "expandra-fixture/tiny-whisper-server",
+   "private": false,
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/tiny-whisper-server",
+   "description": "Small HTTP server around Whisper models",
+   "fork": false,
+   "created_at": "2026-11-11T01:00:00Z",
+   "homepage": null,
+   "stargazers_count": 275,
+   "language": "Go",
+   "forks_count": 19,
+   "archived": false,
+   "license": {
+    "key": "bsd-3-clause",
+    "name": "BSD-3-Clause",
+    "spdx_id": "BSD-3-Clause"
+   },
+   "topics": [
+    "asr",
+    "whisper"
+   ],
+   "default_branch": "main"
+  }
+ ]
+}
