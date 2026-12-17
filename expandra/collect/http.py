@@ -10,6 +10,7 @@
 - 연결 오류와 5xx는 1초, 2초, 4초 간격으로 다시 시도한다.
 - 한도에 걸리면 재개까지 60초 이하일 때만 그 자리에서 기다리고, 더 길면 `RateLimited`를
   던진다. 부르는 쪽이 재개 시각을 `source_state.resume_at`에 적고 그 출처를 멈춘다.
+- 응답 하나의 크기와 걸리는 시간에 상한을 둔다. README와 모델 카드는 누구나 쓸 수 있다.
 - `EXPANDRA_OFFLINE=1`이면 네트워크 대신 저장본을 읽는다.
 """
 
@@ -33,11 +34,18 @@ from expandra.common.timeutil import format_utc
 
 log = logging.getLogger(__name__)
 
+# httpx는 INFO로 요청 주소 전체를 남긴다. 주소에는 사용자가 더한 키워드가 들어 있다(§5.1).
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 MAX_QUERY_LEN = 50
 _ALLOWED = re.compile(r"[A-Za-z0-9 .\-]+")
 
 TOKEN_ENV = "EXPANDRA_GITHUB_TOKEN"
-TIMEOUT_SEC = 20.0
+TIMEOUT_SEC = 20.0  # 연결, 읽기 한 번마다
+# 응답 본문 하나를 받는 데 쓰는 최대 시간(초). 조금씩 보내는 응답에 잡혀 있지 않게 한다.
+MAX_BODY_SEC = 60.0
+# 응답 본문의 최대 크기(압축을 푼 바이트)
+MAX_BODY_BYTES = 10 * 1024 * 1024
 MAX_REDIRECTS = 3
 
 # 출처마다 요청을 보낼 수 있는 호스트(§5.1: PC 밖으로 나가는 요청은 네 출처 API 조회뿐)
@@ -135,6 +143,10 @@ class HostNotAllowed(SourceError):
     """정해 둔 호스트가 아니거나 https가 아닌 곳으로 가려 했다."""
 
 
+class ResponseTooLarge(SourceError):
+    """응답이 `MAX_BODY_BYTES`보다 크다. 다시 불러도 같다."""
+
+
 class RateLimited(SourceError):
     """한도에 걸렸고 재개까지 60초보다 오래 남았다. 그 출처의 남은 조회를 멈춘다."""
 
@@ -176,7 +188,7 @@ class Response:
     def json(self):
         try:
             return json.loads(self.text)
-        except ValueError:
+        except (ValueError, RecursionError):  # 너무 깊게 겹친 JSON은 RecursionError
             raise SourceError(f"{self.source}: invalid JSON response") from None
 
 
@@ -368,7 +380,7 @@ class SourceClient:
         if doc_name is not None:
             doc = root / "docs" / doc_name
             if doc.is_file():
-                return Response(self.source, 200, doc.read_text(encoding="utf-8"))
+                return Response(self.source, 200, self._read_text(doc))
         folder = root / "api" / fixture_set() / self.source
         path = folder / name
         if not path.is_file():
@@ -376,9 +388,19 @@ class SourceClient:
         return Response(
             self.source,
             200,
-            path.read_text(encoding="utf-8"),
+            self._read_text(path),
             self._fixture_headers(folder, name),
         )
+
+    def _read_text(self, path: Path) -> str:
+        try:
+            # newline="": 줄바꿈을 바꾸지 않는다. 온라인에서 받은 원문과 같아야 한다(§4.1의 6번).
+            with path.open(encoding="utf-8", newline="") as file:
+                return file.read()
+        except (OSError, UnicodeDecodeError):
+            raise SourceError(
+                f"{self.source}: unreadable fixture {path.name}"
+            ) from None
 
     def _fixture_headers(self, folder: Path, name: str) -> dict[str, str]:
         path = folder / "headers.json"
@@ -413,36 +435,33 @@ class SourceClient:
         headers: dict[str, str] | None,
         bucket: str,
     ) -> Response:
-        assert self._http is not None
         retries = 0
         limit_waits = 0
         while True:
             # 미리 기다린 것도 한 번으로 센다. 요청 하나가 한도 때문에 두 번 기다리지 않게 한다.
-            if self._wait_for_bucket(bucket):
+            if self._wait_for_bucket(bucket, can_wait=limit_waits < _MAX_LIMIT_WAITS):
                 limit_waits += 1
             self._wait_min_interval()
+            response = error = None
+            retryable = False
             try:
-                raw = self._http.get(url, params=params, headers=headers)
+                response = self._send(url, params, headers)
             except httpx.TransportError as exc:
+                error, retryable = type(exc).__name__, True
+            except (httpx.RequestError, httpx.InvalidURL) as exc:
+                # 리디렉션 초과, 압축 해제 실패, 잘못된 주소 등. 다시 시도하지 않는다.
+                error = type(exc).__name__
+            finally:
                 self._last_request = self._monotonic()
-                if retries < len(RETRY_DELAYS_SEC):
-                    log.info(
-                        "%s 연결 오류로 다시 시도합니다: %s",
-                        self.source,
-                        type(exc).__name__,
-                    )
+            # httpx 예외에는 요청(토큰이 든 헤더)이 달려 있다. except 블록 밖에서 던져
+            # __context__에도 남지 않게 한다.
+            if response is None:
+                if retryable and retries < len(RETRY_DELAYS_SEC):
+                    log.info("%s 연결 오류로 다시 시도합니다: %s", self.source, error)
                     self._sleep(RETRY_DELAYS_SEC[retries])
                     retries += 1
                     continue
-                raise SourceError(f"{self.source}: {type(exc).__name__}") from None
-            except httpx.RequestError as exc:
-                # 리디렉션 초과, 응답 해석 실패 등. 다시 시도하지 않는다.
-                self._last_request = self._monotonic()
-                raise SourceError(f"{self.source}: {type(exc).__name__}") from None
-            self._last_request = self._monotonic()
-            response = Response(
-                self.source, raw.status_code, raw.text, _rate_headers(raw.headers)
-            )
+                raise SourceError(f"{self.source}: {error}")
             self._note_remaining(response, bucket)
 
             resume_at = self._limit_hit(response)
@@ -456,6 +475,7 @@ class SourceClient:
                     self._blocked.pop(bucket, None)
                     limit_waits += 1
                     continue
+                self._block(response, bucket, resume_at)
                 raise RateLimited(self.source, resume_at)
 
             if response.status >= 500:
@@ -469,6 +489,41 @@ class SourceClient:
                 raise SourceError(f"{self.source}: HTTP {response.status}")
             return response
 
+    def _send(
+        self, url: str, params: dict | None, headers: dict[str, str] | None
+    ) -> Response:
+        """요청 하나를 보내고 본문을 상한까지만 읽는다."""
+        assert self._http is not None
+        with self._http.stream("GET", url, params=params, headers=headers) as raw:
+            deadline = self._monotonic() + MAX_BODY_SEC
+            body = bytearray()
+            for chunk in raw.iter_bytes():
+                body += chunk
+                if len(body) > MAX_BODY_BYTES:
+                    raise ResponseTooLarge(f"{self.source}: response too large")
+                if self._monotonic() > deadline:
+                    raise SourceError(f"{self.source}: response took too long")
+            # 네 출처 모두 UTF-8로 준다. 응답이 알려 주는 charset은 믿지 않는다.
+            return Response(
+                self.source,
+                raw.status_code,
+                body.decode("utf-8", "replace"),
+                _rate_headers(raw.headers),
+            )
+
+    def _block(self, response: Response, bucket: str, until: float) -> None:
+        """재개 시각까지 묶음을 막는다. 부르는 쪽이 또 불러도 서버로 나가지 않는다(§3.1).
+
+        GitHub의 2차 한도(남은 한도가 0이 아님)는 검색과 일반 API를 가리지 않으므로 둘 다 막는다.
+        """
+        self._blocked[bucket] = until
+        if (
+            self.source == "github"
+            and response.headers.get("x-ratelimit-remaining") != "0"
+        ):
+            for name in GITHUB_BUCKETS:
+                self._blocked[name] = max(until, self._blocked.get(name, 0.0))
+
     def _wait_min_interval(self) -> None:
         if self.min_interval <= 0 or self._last_request is None:
             return
@@ -476,7 +531,7 @@ class SourceClient:
         if 0 <= elapsed < self.min_interval:
             self._sleep(self.min_interval - elapsed)
 
-    def _wait_for_bucket(self, bucket: str) -> bool:
+    def _wait_for_bucket(self, bucket: str, *, can_wait: bool) -> bool:
         """묶음이 막혀 있으면 기다린다(60초 이하) 또는 멈춘다. 기다렸으면 True."""
         until = self._blocked.get(bucket)
         if until is None:
@@ -485,7 +540,7 @@ class SourceClient:
         if wait <= 0:
             self._blocked.pop(bucket, None)
             return False
-        if wait > WAIT_MAX_SEC:
+        if wait > WAIT_MAX_SEC or not can_wait:
             raise RateLimited(self.source, until)
         log.info("%s 한도가 바닥나 %.0f초 기다립니다.", self.source, wait)
         self._sleep(wait + _LIMIT_MARGIN_SEC)
@@ -546,8 +601,9 @@ class SourceClient:
             _, reset_sec = _parse_ratelimit(headers.get("ratelimit"))
             if reset_sec is not None:
                 resume = now + reset_sec
-        if resume is None or resume <= now:
+        if resume is None or resume < now:
             # 알려 주지 않았거나 이미 지난 시각(시계 차이)이면 적어도 1분 쉰다.
+            # `retry-after: 0`은 바로 다시 불러도 된다는 뜻이므로 여기에 들지 않는다.
             resume = now + _DEFAULT_LIMIT_SEC
         return min(resume, now + _MAX_RESUME_SEC)
 
