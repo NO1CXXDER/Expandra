@@ -13,8 +13,8 @@ from expandra.refine.merge import (
     merge_techs,
     normalize_url,
     official_url,
-    save_items,
 )
+from expandra.refine.merge import save_items as save_items_open
 from expandra.store.db import connect, db_path
 
 T1 = "2026-12-17T00:00:00Z"
@@ -22,6 +22,12 @@ T2 = "2026-12-18T00:00:00Z"
 GH = "https://github.com/lab/ko-asr"
 HF = "https://huggingface.co/lab/ko-asr-model"
 AX = "https://arxiv.org/abs/2612.00001"
+
+
+def save_items(conn, *args):
+    """`sync`처럼 저장하고 커밋한다."""
+    with conn:
+        return save_items_open(conn, *args)
 
 
 @pytest.fixture
@@ -110,7 +116,8 @@ def test_extract_links():
     [repo](https://github.com/Lab/Ko-ASR.git), <https://hf.co/lab/m>.
     http://www.arxiv.org/pdf/2612.00001v2.pdf 저장소(github.com/a/b)를 보세요.
     https://github.com/c/d를 참고. **https://github.com/e/f** github.com/g/my\\_repo
-    git clone https://github.com/lab/ko-asr
+    git clone https://github.com/lab/ko-asr _https://github.com/h/i_
+    https://github.com/j/k,https://github.com/l/m https://github.com/n/o&nbsp;끝
     """
     assert extract_links(text) == [
         GH,
@@ -120,6 +127,10 @@ def test_extract_links():
         "https://github.com/c/d",
         "https://github.com/e/f",
         "https://github.com/g/my_repo",
+        "https://github.com/h/i",
+        "https://github.com/j/k",
+        "https://github.com/l/m",
+        "https://github.com/n/o",
     ]
 
 
@@ -165,6 +176,15 @@ def test_extract_links_ignores_the_rest(text):
         # 다른 문장의 비교 대상은 상관없다
         f"Model: {HF}\n\nCompared with https://huggingface.co/other/m.",
         f"이 프로젝트의 모델은 {HF} 입니다. 비교 대상은 https://huggingface.co/o/m 입니다.",
+        f"Model: {HF}\nWe compare with Whisper.",  # 이어 쓴 줄
+        f"**Model: {HF}**",
+        f"- 사전 학습된 모델: {HF}",
+        f"모델 다운로드: {HF}",
+        f"사전 학습된 모델은 {HF} 에서 받을 수 있습니다.",
+        f"Pretrained checkpoint: {HF}",
+        f"# Benchmark suite\n\nModel: {HF}",  # 문서 제목의 낱말은 상관없다
+        f"## Comparison\n\ntext\n\n## Links\n\nModel: {HF}",
+        f"<table><tr><td>Model</td><td><a href='{HF}'>link</a></td></tr></table>",
     ],
 )
 def test_declared_model(text):
@@ -182,6 +202,8 @@ def test_declared_model(text):
         f"Code is available at {GH}.",
         f"The source code for this model is in {GH}",
         f"> 공식 저장소: {GH}",
+        f"코드는 {GH} 에서 확인할 수 있습니다.",
+        f"License: mit\nRepository: {GH}\nLanguage: ko",
     ],
 )
 def test_declared_repository(text):
@@ -212,6 +234,25 @@ def test_declared_paper(text):
         f"## 비교\n\n### 음성\n\n| Model | {HF} |",
         f"## Supported models\n\n[Model]({HF})",
         f"## Acknowledgements\n\nModel: {HF}",
+        # 비교 표는 칸마다 이름표처럼 보여도 비교 대상이다
+        f"| bob/m | 7.0 | [model]({HF}) |",
+        f"bob/m | 7.0 | [model]({HF})",
+        f"| 비교 대상 | [모델]({HF}) |",
+        f"<table><tr><td>bob</td><td>7.0</td><td><a href='{HF}'>model</a></td></tr></table>",
+        # 비교 · 의존 표현이 같은 문단의 앞이나 목록 항목, 여러 형식의 제목에 있다
+        f"Compared to Whisper, bob's model is worse! Model: {HF}",
+        f"- Baseline: Whisper. [Model]({HF})",
+        f"We compare against:\nModel: {HF}",
+        f"We compare against:\n\n- Model: {HF}\n- Model: {HF}",
+        f"Related work\n---\n\nModel: {HF}",
+        f"# Title\n\n# Related work\n\nModel: {HF}",
+        f"**Related projects**\n\nModel: {HF}",
+        f"<details><summary>Other <b>models</b></summary>\n\nModel: {HF}\n</details>",
+        f"우리 모델은 bob 모델({HF})보다 2배 빠릅니다.",
+        f"Our model is faster than the official model at {HF}.",
+        f"Quantized from the official model {HF}",
+        f"Drop-in replacement for the official model {HF}",
+        "Our models: " + f"{HF} " * 21,
         # 코드 블록, 주석, 머리말에만 있는 것은 사람이 읽을 설명이 아니다
         f"```sh\n# our model\nModel: {HF}\n```",
         f"<!-- Model: {HF} -->",
@@ -238,6 +279,7 @@ def test_labels_belong_to_the_right_link():
     "unit",
     [
         "<!--", "<a ", "<a href='", "[", "[](", "![", "# ", "- ", "| ", "model ", "<h1",
+        "**", "**a**\n", "a\n---\n", "<summary>", "<td></td>", f"<a href='{HF}'>x</a> ", "a: ",
         "```\n", "\n", " ", "https://github.com/", f"[model]({HF}) ", "a. ", "\\_", "\x00",
     ],
 )  # fmt: skip
@@ -268,7 +310,6 @@ def test_new_item_is_saved(conn):
         conn, "SELECT captured_at, stars, forks, likes FROM metric_snapshot"
     ) == [(T1, 10, 2, None)]
     assert (result.saved, result.new_tech_ids) == (1, [row["tech_id"]])
-    assert not conn.in_transaction
 
 
 def test_known_item_is_updated(conn):
@@ -297,8 +338,13 @@ def test_same_time_observation_is_overwritten(conn):
     assert rows(conn, "SELECT stars, forks FROM metric_snapshot") == [(11, 2)]
 
 
+def test_same_item_twice_is_counted_once(conn):
+    assert save_items(conn, "github", [github(), github()]).saved == 1
+
+
 def test_no_metrics_writes_no_snapshot(conn):
     save_items(conn, "arxiv", [paper()])
+    save_items(conn, "github", [github(metrics={"stars": None})])
     assert rows(conn, "SELECT * FROM metric_snapshot") == []
 
 
@@ -418,6 +464,18 @@ def test_comparison_target_stays_separate(conn):
     assert json.loads(row["links"]) == [GH, other]  # 관련 자료로는 남는다
 
 
+def test_rivals_listing_each_other_in_tables_stay_separate(conn):
+    table = (
+        "## Results\n\n| Name | CER | Link |\n|---|---|---|\n| {} | 7.0 | [{}]({}) |"
+    )
+    repo_tech, model_tech = save_pair(
+        conn,
+        table.format("bob", "model", HF),
+        table.format("ko-asr", "code", GH),
+    )
+    assert repo_tech != model_tech
+
+
 def test_arxiv_tag_alone_does_not_merge(conn):
     save_items(conn, "arxiv", [paper(summary=f"Our model: {HF}")])
     tagged = model(tags=["arxiv:2612.00001"])
@@ -441,6 +499,17 @@ def test_paper_merges_from_the_full_abstract(conn):
     result = save_items(conn, "arxiv", [paper(summary=long)])
     assert result.new_tech_ids == []  # 기존 기술에 합쳐졌으므로 새 기술이 아니다
     assert len(rows(conn, "SELECT id FROM tech")) == 1
+
+
+def test_paper_saved_first_merges_only_if_the_kept_abstract_says_so(conn):
+    # 초록은 1,000자까지만 남는다. 그 뒤에 있던 문장은 나중에 확인할 수 없어 묶지 않는다.
+    save_items(conn, "arxiv", [paper(summary="a " * 600 + f"Code: {GH}")])
+    save_items(conn, "arxiv", [paper("2612.00002", summary=f"Code: {GH}")])
+    body = f"Paper: {AX}\n\nPaper: https://arxiv.org/abs/2612.00002"
+    save_items(conn, "github", [github()], {"lab/ko-asr": readme(body)})
+    tech_id = item(conn, "lab/ko-asr")["tech_id"]
+    assert item(conn, "2612.00001")["tech_id"] != tech_id
+    assert item(conn, "2612.00002")["tech_id"] == tech_id
 
 
 def test_representative_changes_to_the_higher_priority_item(conn):
@@ -512,7 +581,6 @@ def test_merge_moves_everything_to_the_smaller_id(two_techs):
         (1, "ko-asr", GH)
     ]
     assert rows(two_techs, "PRAGMA foreign_key_check") == []
-    assert not two_techs.in_transaction
 
 
 def test_merging_a_tech_with_itself_changes_nothing(two_techs):
@@ -562,30 +630,56 @@ def fail_everywhere(conn, action, error):
 
 @pytest.mark.parametrize("error", [sqlite3.OperationalError, KeyboardInterrupt])
 def test_failure_at_any_step_of_a_merge_undoes_all_of_it(two_techs, error):
-    steps = fail_everywhere(two_techs, lambda c: merge_techs(c, 1, 3), error)
-    assert steps >= 8
+    def merge(target):
+        merge_techs(target, 1, 3)
+        target.commit()
+
+    assert fail_everywhere(two_techs, merge, error) >= 8
     assert rows(two_techs, "SELECT id FROM tech") == [(1,)]  # 마지막에는 성공했다
 
 
-@pytest.mark.parametrize("in_transaction", [False, True])
-def test_failure_at_any_step_of_a_save_undoes_all_of_it(conn, in_transaction):
+@pytest.mark.parametrize("state_first", [False, True])
+def test_failure_at_any_step_of_a_source_undoes_all_of_it(conn, state_first):
+    """항목과 출처 상태는 한 트랜잭션이다(§4.1의 4번). 어느 쪽을 먼저 써도 같다."""
     save_items(conn, "github", [github()], {"lab/ko-asr": readme(f"Model: {HF}")})
 
-    def save(target):
-        args = (
-            "huggingface",
-            [model(), model("lab/second")],
-            {"lab/ko-asr-model": card(f"Code: {GH}")},
-        )
-        if in_transaction:
-            with target:
-                target.execute("INSERT INTO source_state (source) VALUES ('arxiv')")
-                save_items(target, *args)
-        else:
-            save_items(target, *args)
+    def write_state(target):
+        target.execute("INSERT INTO source_state (source) VALUES ('huggingface')")
 
-    assert fail_everywhere(conn, save, sqlite3.OperationalError) > 20
+    def save_source(target):
+        with target:
+            if state_first:
+                write_state(target)
+            save_items_open(
+                target,
+                "huggingface",
+                [model(), model("lab/second")],
+                {"lab/ko-asr-model": card(f"Code: {GH}")},
+            )
+            if not state_first:
+                write_state(target)
+
+    assert fail_everywhere(conn, save_source, sqlite3.OperationalError) > 20
     assert item(conn, "lab/ko-asr-model")["tech_id"] == 1
+    assert len(rows(conn, "SELECT * FROM source_state")) == 1
+
+
+def test_save_waits_for_another_writer_instead_of_failing(conn):
+    # 쓰기 잠금을 먼저 잡으므로, 읽은 뒤에 다른 연결이 끼어들어 쓰는 일이 없다.
+    other = connect()
+    other.execute("PRAGMA busy_timeout = 0")
+    save_items_open(conn, "github", [])
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        other.execute("INSERT INTO source_state (source) VALUES ('arxiv')")
+    conn.commit()
+    other.execute("INSERT INTO source_state (source) VALUES ('arxiv')")
+    other.close()
+
+
+def test_items_of_another_source_are_refused(conn):
+    with pytest.raises(ValueError):
+        save_items(conn, "github", [github(), model()])
+    assert rows(conn, "SELECT * FROM item") == []
 
 
 def test_failed_save_leaves_the_callers_other_writes_alone(conn):
@@ -594,7 +688,7 @@ def test_failed_save_leaves_the_callers_other_writes_alone(conn):
     with conn:
         conn.execute("INSERT INTO source_state (source) VALUES ('github')")
         with pytest.raises(sqlite3.Error):
-            save_items(conn, "huggingface", [model("lab/first"), bad])
+            save_items_open(conn, "huggingface", [model("lab/first"), bad])
     assert rows(conn, "SELECT source FROM source_state") == [("github",)]
     assert rows(conn, "SELECT * FROM item") == [] == rows(conn, "SELECT * FROM tech")
 

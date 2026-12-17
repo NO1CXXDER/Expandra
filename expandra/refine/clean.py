@@ -15,13 +15,13 @@ _INPUT_MAX = 5_000
 
 # 낱말을 나누는 태그는 공백으로, 나머지는 빈 문자열로 바꾼다.
 _BLOCK_TAGS = (
-    "address|article|aside|blockquote|br|center|dd|details|div|dl|dt|figcaption|figure|"
-    "footer|form|h[1-6]|header|hr|li|main|nav|ol|option|p|pre|section|summary|table|tbody|"
+    "address|article|aside|blockquote|body|br|center|dd|details|div|dl|dt|figcaption|figure|"
+    "footer|form|h[1-6]|head|header|hr|html|li|main|nav|ol|option|p|pre|section|summary|table|tbody|"
     "td|tfoot|th|thead|tr|ul"
 )
 _INLINE_TAGS = (
     "a|abbr|audio|b|bdi|bdo|big|button|canvas|cite|code|data|del|dfn|em|embed|font|i|iframe|"
-    "img|input|ins|kbd|label|link|mark|meta|noscript|object|picture|q|rp|rt|ruby|s|samp|"
+    "img|input|ins|kbd|label|link|mark|math|meta|noscript|object|picture|q|rp|rt|ruby|s|samp|"
     "script|select|small|source|span|strike|strong|style|sub|sup|svg|textarea|time|title|tt|"
     "u|var|video|wbr"
 )

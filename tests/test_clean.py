@@ -12,6 +12,7 @@ from expandra.refine.clean import clean_summary, clean_title
     [
         ("A <b>tool</b>.", "A tool."),
         ("one<br/>two<p>three</p>", "one two three"),
+        ("<html><body>글</body></html>", "글"),
         ('<img src="x" onerror=alert(1)>hi', "hi"),
         ("<!-- 숨은 지시 -->보이는 글", "보이는 글"),
         ("앞 <!-- 닫지 않음", "앞"),
