@@ -91,6 +91,7 @@ def _query(kind: str, term: str, q: str) -> Query:
         # 저장본 이름에는 날짜를 넣지 않는다. 시각을 바꿔도 같은 저장본을 읽기 위해서다.
         fixture=fixture_name("search", kind, term, ext="json"),
         bucket="search",
+        headers=_JSON,
     )
 
 

@@ -264,12 +264,29 @@ def test_gated_or_missing_card_is_not_a_failure(status):
 def test_card_limit_defers_the_rest():
     answers = [
         httpx.Response(200, text="a"),
-        httpx.Response(429, headers={"ratelimit": '"pages";r=0;t=250'}),
+        httpx.Response(429, headers={"ratelimit": '"resolvers";r=0;t=250'}),
     ]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
     result = hf.fetch_details(client, ["o/a", "o/b", "o/c"])
     assert list(result.details) == ["o/a"] and result.resume_at
     assert len(calls) == 2
+
+
+def test_exhausted_list_limit_does_not_block_cards():
+    # 실제 응답처럼 목록은 "api", 모델 카드는 "resolvers" 한도를 따로 쓴다.
+    def handler(request):
+        if request.url.path == "/api/models":
+            header = '"api";r=0;t=200'
+            return httpx.Response(
+                200, json=[model("o/a")], headers={"ratelimit": header}
+            )
+        header = '"resolvers";r=2999;t=40'
+        return httpx.Response(200, text="card", headers={"ratelimit": header})
+
+    client, calls = make_client(handler)
+    found = hf.search(client, terms(), 0)
+    assert found.resume_at and len(calls) == 1  # 두 번째 목록 질의는 나가지 않는다
+    assert hf.fetch_details(client, ["o/a"]).details["o/a"].document.body == "card"
 
 
 def test_offline_mode(tmp_path, monkeypatch):

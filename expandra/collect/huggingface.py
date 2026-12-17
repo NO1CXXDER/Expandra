@@ -178,7 +178,7 @@ def _fetch_detail(client: SourceClient, model_id: str) -> Detail:
         f"{SITE}/{model_id}/raw/main/README.md",
         fixture=fixture_name("card", model_id, ext="md"),
         doc_fixture=fixture_name("hf", model_id, ext="md"),
-        # 한도를 API와 따로 센다(Hugging Face의 "pages" 묶음).
-        bucket="pages",
+        # 한도를 API와 따로 센다. 원문(`/raw/`)은 "resolvers" 묶음이다(12/17 실제 응답으로 확인).
+        bucket="resolvers",
     )
     return Detail(document=document, checked_at=now_utc())

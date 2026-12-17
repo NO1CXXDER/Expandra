@@ -15,8 +15,9 @@
 5. `with conn:` 하나로 저장한다.
 
 2번에서 `SourceError`가 나오면 그 출처는 실패한 것이고 아무것도 쓰지 않는다. 한도 초과는
-예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번을 4번보다 먼저 해야 한다. 토큰이
-잘못되면 검색은 실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
+예외로 나오지 않고 결과의 `resume_at`으로 알린다. 2번에서 한도에 걸렸으면 4번은 하지 않는다
+(그 출처의 남은 조회를 멈춘다, §3.1). 2번을 4번보다 먼저 해야 한다. 토큰이 잘못되면 검색은
+실패하지만, 상세 조회의 401은 '없음'이기 때문이다(§3.1).
 """
 
 import hashlib
@@ -136,6 +137,7 @@ class Query:
     limit_param: str
     fixture: str
     bucket: str
+    headers: dict[str, str] | None = None
 
 
 def rotate(queries: list, offset: int) -> list:
@@ -185,6 +187,7 @@ def run_search(
             response = client.get(
                 query.url,
                 params={**query.params, query.limit_param: per_query},
+                headers=query.headers,
                 fixture=query.fixture,
                 bucket=query.bucket,
             )

@@ -87,6 +87,8 @@ def test_query_text_follows_the_spec():
         assert call.url.params["sort"] == "stars"
         assert call.url.params["order"] == "desc"
         assert call.url.params["per_page"] == "25"  # ceil(50 ÷ 2)
+        assert call.headers["accept"] == "application/vnd.github+json"
+        assert call.headers["x-github-api-version"] == "2022-11-28"
 
 
 def test_terms_that_fail_safe_query_are_never_sent(monkeypatch):
