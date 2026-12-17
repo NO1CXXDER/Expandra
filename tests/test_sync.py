@@ -1,0 +1,619 @@
+"""수집 실행(협업 문서 §3.1, §4.1의 4번): `sync`와 `run_cycle()`부터 DB까지.
+
+`online()`으로 바꾼 출처만 정해 둔 응답을 받고, 나머지는 저장본(§4.8)을 읽는다. 실제 네트워크는
+쓰지 않는다.
+"""
+
+import json
+import sqlite3
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from expandra import cli
+from expandra.collect import arxiv, github, hackernews, huggingface
+from expandra.collect.http import SourceClient
+from expandra.common.limits import SOURCES
+from expandra.common.timeutil import parse_utc
+from expandra.i18n import set_lang
+from expandra.monitor import watch
+from expandra.monitor.watch import run_cycle, run_sync
+from expandra.store import lock
+from expandra.store.db import connect
+from expandra.store.settings import set_setting
+
+NOW = "2026-12-17T03:00:00Z"
+COLLECTORS = {
+    "github": github,
+    "huggingface": huggingface,
+    "arxiv": arxiv,
+    "hackernews": hackernews,
+}
+TOKEN = "ghp_" + "x" * 36
+
+
+def at(monkeypatch, when):
+    monkeypatch.setenv("EXPANDRA_NOW", when)
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(monkeypatch):
+    at(monkeypatch, NOW)
+
+
+@pytest.fixture
+def conn():
+    conn = connect()
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def online(monkeypatch):
+    """출처 하나를 handler(요청) → 응답으로 바꾼다. 보낸 요청의 경로 목록을 돌려준다."""
+
+    def use(source, handler):
+        paths = []
+
+        def wrapped(request):
+            paths.append(request.url.path)
+            return handler(request)
+
+        def open_client():
+            return SourceClient(
+                source,
+                offline=False,
+                transport=httpx.MockTransport(wrapped),
+                sleep=lambda sec: None,
+                clock=lambda: parse_utc(watch.now_utc()).timestamp(),
+            )
+
+        monkeypatch.setattr(COLLECTORS[source], "open_client", open_client)
+        return paths
+
+    return use
+
+
+def repo(name):
+    return {
+        "full_name": name,
+        "description": "An LLM tool",
+        "topics": ["llm"],
+        "stargazers_count": 120,
+        "forks_count": 7,
+        "private": False,
+        "visibility": "public",
+        "created_at": "2026-11-01T09:00:00Z",
+    }
+
+
+def limit_headers(when, remaining="0"):
+    reset = str(int(parse_utc(when).timestamp()))
+    return {"x-ratelimit-remaining": remaining, "x-ratelimit-reset": reset}
+
+
+def limited(when):
+    return httpx.Response(403, headers=limit_headers(when))
+
+
+def github_api(*names, readme=None, release=None, search=None):
+    """저장소 목록과 상세 조회. readme, release는 저장소 이름을 받아 응답을 돌려준다."""
+
+    def handler(request):
+        path = request.url.path
+        if path == "/search/repositories":
+            if search is not None:
+                return search()
+            return httpx.Response(200, json={"items": [repo(n) for n in names]})
+        name = "/".join(path.split("/")[2:4])
+        if path.endswith("/readme"):
+            answer = readme(name) if readme else None
+            return answer or httpx.Response(200, text=f"# {name}")
+        answer = release(name) if release else None
+        return answer or httpx.Response(200, json={"tag_name": "v1.0.0"})
+
+    return handler
+
+
+def state(conn, source):
+    row = conn.execute(
+        "SELECT last_success_at, resume_at, query_offset FROM source_state "
+        "WHERE source = ?",
+        (source,),
+    ).fetchone()
+    return None if row is None else tuple(row)
+
+
+def item(conn, name):
+    return conn.execute(
+        "SELECT item.id, detail_checked_at, body, tag FROM item "
+        "LEFT JOIN document ON document.item_id = item.id "
+        "LEFT JOIN item_version ON item_version.item_id = item.id "
+        "WHERE external_id = ?",
+        (name,),
+    ).fetchone()
+
+
+def run_row(conn, run_id=None):
+    row = conn.execute("SELECT * FROM sync_run ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row)
+
+
+def count(conn, source):
+    return conn.execute(
+        "SELECT count(*) FROM item WHERE source = ?", (source,)
+    ).fetchone()[0]
+
+
+def by_source(report):
+    return {source.source: source for source in report.sources}
+
+
+def invoke(*args, lang="ko"):
+    set_lang(lang)
+    app = cli.create_app()
+    cli.register_commands(app)
+    return CliRunner().invoke(app, list(args))
+
+
+# --- 모두 성공 ---
+
+
+def test_sync_saves_every_source_and_its_state(conn):
+    report = run_sync(conn)
+    assert report.status == "ok"
+    assert [s.source for s in report.sources] == list(SOURCES)
+    assert {s.state for s in report.sources} == {"ok"}
+    row = run_row(conn)
+    assert (row["id"], row["status"]) == (report.run_id, "ok")
+    assert row["started_at"] and row["finished_at"]
+    assert json.loads(row["counts"]) == {s: count(conn, s) for s in SOURCES}
+    assert json.loads(row["errors"]) == {}
+    for source in SOURCES:
+        last, resume_at, offset = state(conn, source)
+        assert (last, resume_at) == (NOW, None)
+        assert (offset > 0) == (
+            source == "github"
+        )  # HF는 용어가 5개 이하라 한 바퀴 돈다
+    techs = conn.execute("SELECT count(*) FROM tech").fetchone()[0]
+    assert len(report.new_tech_ids) == techs
+    pending = conn.execute(
+        "SELECT count(*) FROM item WHERE detail_checked_at IS NULL "
+        "AND source IN ('github', 'huggingface')"
+    ).fetchone()[0]
+    assert pending == 0
+
+
+def test_second_sync_continues_the_queries_and_skips_known_details(
+    conn, online, monkeypatch
+):
+    paths = online("github", github_api("o/a"))
+    run_sync(conn)
+    first = state(conn, "github")[2]
+    assert "/repos/o/a/readme" in paths
+    paths.clear()
+    at(monkeypatch, "2026-12-17T05:00:00Z")
+    run_sync(conn)
+    assert state(conn, "github")[2] != first
+    assert set(paths) == {"/search/repositories"}
+
+
+def test_no_transaction_is_open_during_requests(conn, online):
+    """네트워크 응답을 기다리는 동안 다른 연결이 쓸 수 있다(§4.1의 4번)."""
+    other = connect()
+
+    def check(answer):
+        def handler(request):
+            assert not conn.in_transaction
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+            return answer(request)
+
+        return handler
+
+    paths = online("github", check(github_api("o/a", "o/b")))
+    online("huggingface", check(lambda r: httpx.Response(200, json=[])))
+    assert run_sync(conn).status == "ok"
+    assert len(paths) > 4
+    other.close()
+
+
+# --- README만 받고 멈춘 항목(Detail.checked_at = None) ---
+
+
+def test_release_hits_the_limit_after_readme(conn, online, monkeypatch):
+    """원문은 저장하고 릴리스와 조회 시각은 비운다. 다음 실행은 이 항목부터 조회한다."""
+    online(
+        "github",
+        github_api("o/a", "o/b", release=lambda name: limited("2026-12-17T03:40:00Z")),
+    )
+    report = run_sync(conn)
+    assert report.status == "partial"
+    part = by_source(report)["github"]
+    assert (part.state, part.limited, part.saved) == ("partial", True, 2)
+    assert tuple(item(conn, "o/a"))[1:] == (None, "# o/a", None)
+    assert tuple(item(conn, "o/b"))[1:] == (None, None, None)
+    last, resume_at, _ = state(conn, "github")
+    assert last == NOW
+    assert resume_at >= "2026-12-17T03:40:00Z"
+    assert "rate limited" in json.loads(run_row(conn)["errors"])["github"]
+
+    at(monkeypatch, "2026-12-17T04:00:00Z")
+    paths = online("github", github_api("o/c", "o/b", "o/a"))
+    assert run_sync(conn).status == "ok"
+    asked = [p for p in paths if p.endswith("/readme")]
+    assert asked == [f"/repos/o/{n}/readme" for n in "abc"]
+    assert tuple(item(conn, "o/a"))[1:] == ("2026-12-17T04:00:00Z", "# o/a", "v1.0.0")
+    assert state(conn, "github")[1] is None
+
+
+def test_release_fails_after_readme(conn, online, monkeypatch):
+    """한도가 아닌 실패. 이 항목은 `details`와 `failed`에 모두 있다."""
+    online(
+        "github",
+        github_api(
+            "o/a", "o/b", release=lambda n: httpx.Response(500) if n == "o/a" else None
+        ),
+    )
+    report = run_sync(conn)
+    part = by_source(report)["github"]
+    assert (report.status, part.state, part.limited) == ("partial", "partial", False)
+    assert part.error == "github: HTTP 500"
+    assert tuple(item(conn, "o/a"))[1:] == (None, "# o/a", None)
+    assert tuple(item(conn, "o/b"))[1:] == (NOW, "# o/b", "v1.0.0")
+    assert state(conn, "github")[:2] == (NOW, None)
+
+    at(monkeypatch, "2026-12-17T04:00:00Z")
+    paths = online("github", github_api("o/b", "o/a"))
+    report = run_sync(conn)
+    assert report.status == "ok"
+    assert [p for p in paths if p.endswith("/readme")] == ["/repos/o/a/readme"]
+    assert item(conn, "o/a")["tag"] == "v1.0.0"
+    assert (
+        by_source(report)["github"].new_versions == []
+    )  # 처음 보는 릴리스는 알리지 않는다
+
+
+def test_failing_items_do_not_starve_the_rest(conn, online):
+    bad = [f"o/bad{i}" for i in range(4)]
+    down = {name: httpx.Response(500) for name in bad}
+    online("github", github_api(*bad, "o/good", readme=down.get))
+    assert run_sync(conn).status == "partial"
+    assert item(conn, "o/good")["detail_checked_at"] == NOW
+    assert item(conn, "o/bad0")["detail_checked_at"] is None
+
+
+# --- 마지막 응답에서 한도를 다 쓴 실행(client.next_allowed_at()) ---
+
+
+def test_limit_used_up_by_a_successful_run(conn, online, monkeypatch):
+    """모두 받았으므로 상태는 ok지만, 재개 시각 전에는 그 출처를 부르지 않는다."""
+    reset = "2026-12-17T03:40:00Z"
+    last_one = httpx.Response(
+        200, json={"tag_name": "v1.0.0"}, headers=limit_headers(reset)
+    )
+    paths = online("github", github_api("o/a", release=lambda name: last_one))
+    report = run_sync(conn)
+    part = by_source(report)["github"]
+    assert (report.status, part.state, part.error) == ("ok", "ok", None)
+    assert json.loads(run_row(conn)["errors"]) == {}
+    assert item(conn, "o/a")["tag"] == "v1.0.0"
+    last, resume_at, offset = state(conn, "github")
+    assert last == NOW and resume_at >= reset
+
+    paths.clear()
+    at(monkeypatch, "2026-12-17T03:30:00Z")
+    report = run_sync(conn)
+    part = by_source(report)["github"]
+    assert (report.status, part.state, part.resume_at) == (
+        "partial",
+        "waiting",
+        resume_at,
+    )
+    assert paths == []
+    assert state(conn, "github") == (last, resume_at, offset)
+
+    at(monkeypatch, "2026-12-17T03:41:00Z")
+    online("github", github_api("o/a"))
+    assert run_sync(conn).status == "ok"
+    assert state(conn, "github")[:2] == ("2026-12-17T03:41:00Z", None)
+
+
+def test_later_of_the_two_resume_times_is_kept(conn, online):
+    """검색 한도가 상세 조회 한도보다 늦게 풀리면 늦은 쪽을 적는다."""
+    found = {"items": [repo("o/a")]}
+    last_query = httpx.Response(
+        200, json=found, headers=limit_headers("2026-12-17T03:50:00Z")
+    )
+    answers = iter([*(httpx.Response(200, json=found) for _ in range(4)), last_query])
+    online(
+        "github",
+        github_api(
+            search=lambda: next(answers),
+            readme=lambda name: limited("2026-12-17T03:10:00Z"),
+        ),
+    )
+    report = run_sync(conn)
+    assert by_source(report)["github"].limited
+    assert state(conn, "github")[1] >= "2026-12-17T03:50:00Z"
+    assert item(conn, "o/a")["detail_checked_at"] is None
+
+
+def test_failed_source_still_keeps_the_resume_time(conn, online):
+    online(
+        "arxiv",
+        lambda r: httpx.Response(
+            200, text="not xml", headers=limit_headers("2026-12-17T03:50:00Z")
+        ),
+    )
+    report = run_sync(conn)
+    assert by_source(report)["arxiv"].state == "failed"
+    assert count(conn, "arxiv") == 0
+    last, resume_at, _ = state(conn, "arxiv")
+    assert last is None
+    assert resume_at >= "2026-12-17T03:50:00Z"
+
+
+# --- 출처 장애 ---
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_failed_source_writes_nothing_and_others_continue(
+    conn, online, monkeypatch, source
+):
+    run_sync(conn)
+    before = (state(conn, source), count(conn, source))
+    points = conn.execute(
+        "SELECT count(*) FROM metric_snapshot JOIN item ON item.id = item_id "
+        "WHERE source = ?",
+        (source,),
+    ).fetchone()[0]
+    at(monkeypatch, "2026-12-18T03:00:00Z")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_SET", "day2")
+    online(source, lambda r: httpx.Response(500))
+    report = run_sync(conn)
+    states = {s.source: s.state for s in report.sources}
+    assert states == {s: "failed" if s == source else "ok" for s in SOURCES}
+    assert by_source(report)[source].last_success_at == NOW
+    assert (state(conn, source), count(conn, source)) == before
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM metric_snapshot JOIN item ON item.id = item_id "
+            "WHERE source = ?",
+            (source,),
+        ).fetchone()[0]
+        == points
+    )
+    row = run_row(conn)
+    assert row["status"] == "partial"
+    assert json.loads(row["errors"]) == {source: f"{source}: HTTP 500"}
+    assert source not in json.loads(row["counts"])
+    for other in set(SOURCES) - {source}:
+        assert state(conn, other)[0] == "2026-12-18T03:00:00Z"
+
+
+def test_every_source_failed(conn, online):
+    for source in SOURCES:
+        online(source, lambda r: httpx.Response(503))
+    assert run_sync(conn).status == "failed"
+    assert run_row(conn)["status"] == "failed"
+    assert conn.execute("SELECT count(*) FROM source_state").fetchone()[0] == 0
+
+
+def test_rejected_queries_move_on_without_counting_as_success(conn, online):
+    online("github", lambda r: httpx.Response(422))
+    report = run_sync(conn)
+    assert by_source(report)["github"].state == "failed"
+    last, resume_at, offset = state(conn, "github")
+    assert (last, resume_at) == (None, None)
+    assert offset > 0
+
+
+def test_one_source_is_saved_in_one_transaction(conn, monkeypatch):
+    """저장하다 실패하면 항목과 출처 상태가 함께 되돌아간다."""
+    real = watch.save_items
+
+    def broken(conn, source, *rest):
+        saved = real(conn, source, *rest)
+        if source == "huggingface":
+            raise RuntimeError("secret text from a response")
+        return saved
+
+    monkeypatch.setattr(watch, "save_items", broken)
+    report = run_sync(conn)
+    assert by_source(report)["huggingface"].state == "failed"
+    assert count(conn, "huggingface") == 0
+    assert state(conn, "huggingface") is None
+    assert json.loads(run_row(conn)["errors"]) == {
+        "huggingface": "huggingface: RuntimeError"
+    }
+    assert count(conn, "arxiv") > 0
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("disk full"), KeyError()])
+def test_state_and_items_roll_back_together(conn, monkeypatch, error):
+    """DB 오류는 출처 실패가 아니라 실행 전체의 오류다. 먼저 저장한 출처는 남는다."""
+    real = watch.save_items
+
+    def broken(conn, source, *rest):
+        saved = real(conn, source, *rest)
+        if source == "huggingface":
+            raise error
+        return saved
+
+    monkeypatch.setattr(watch, "save_items", broken)
+    if isinstance(error, sqlite3.Error):
+        with pytest.raises(sqlite3.OperationalError):
+            run_sync(conn)
+        assert state(conn, "arxiv") is None  # 뒤의 출처는 하지 않았다
+        assert run_row(conn)["finished_at"]
+    else:
+        run_sync(conn)
+    assert run_row(conn)["status"] == "partial"
+    assert count(conn, "huggingface") == 0
+    assert state(conn, "github")[0] == NOW
+    monkeypatch.setattr(watch, "save_items", real)
+    assert run_sync(conn) is not None  # 잠금이 풀려 있다
+
+
+def test_interrupted_run_is_recorded_and_lock_released(conn, online, tmp_path):
+    def stop(request):
+        raise KeyboardInterrupt
+
+    online("arxiv", stop)
+    with pytest.raises(KeyboardInterrupt):
+        run_sync(conn)
+    row = run_row(conn)
+    assert row["status"] == "partial" and row["finished_at"]
+    assert count(conn, "github") > 0
+    held = lock.acquire(tmp_path / "expandra.db")
+    assert held is not None
+    held.release()
+
+
+def test_run_left_by_a_killed_process_is_closed(conn):
+    with conn:
+        conn.execute(
+            "INSERT INTO sync_run (started_at, status) VALUES (?, 'running')", (NOW,)
+        )
+    run_sync(conn)
+    rows = conn.execute("SELECT status, finished_at FROM sync_run ORDER BY id")
+    assert [tuple(r) for r in rows] == [("failed", NOW), ("ok", NOW)]
+
+
+def test_token_and_search_terms_stay_out_of_records(conn, online, monkeypatch, caplog):
+    monkeypatch.setenv("EXPANDRA_GITHUB_TOKEN", TOKEN)
+
+    def handler(request):
+        raise httpx.ConnectError(f"{request.url} {TOKEN}")
+
+    online("github", handler)
+    with caplog.at_level("DEBUG"):
+        run_sync(conn)
+    error = json.loads(run_row(conn)["errors"])["github"]
+    for text in (error, caplog.text):
+        assert TOKEN not in text
+        assert "topic:" not in text and "topic%3A" not in text
+
+
+# --- 주기와 하루 한 번 ---
+
+
+def test_arxiv_is_not_called_twice_on_one_day(conn, online, monkeypatch):
+    run_sync(conn)
+    paths = online("arxiv", lambda r: httpx.Response(500))
+    before = state(conn, "arxiv")
+    at(monkeypatch, "2026-12-17T23:59:00Z")
+    report = run_sync(conn)
+    assert report.status == "ok"
+    assert by_source(report)["arxiv"].state == "today"
+    assert paths == []
+    assert state(conn, "arxiv") == before
+    row = run_row(conn)
+    assert "arxiv" not in json.loads(row["counts"])
+    at(monkeypatch, "2026-12-18T00:01:00Z")
+    assert by_source(run_sync(conn))["arxiv"].state == "failed"
+    assert paths
+
+
+def last_success(conn):
+    return {state(conn, source)[0] for source in ("github", "huggingface")}
+
+
+def test_cycle_collects_only_due_sources(conn, monkeypatch):
+    run_cycle(conn, interval_min=60)
+    assert last_success(conn) == {NOW}
+    at(monkeypatch, "2026-12-17T03:30:00Z")
+    run_id = run_cycle(conn, interval_min=60)
+    assert last_success(conn) == {NOW}
+    row = run_row(conn)
+    assert (row["id"], row["status"], row["counts"]) == (run_id, "ok", "{}")
+    at(
+        monkeypatch, "2026-12-17T03:59:58Z"
+    )  # 몇 초 일찍 깨어나도 한 주기를 거르지 않는다
+    run_cycle(conn, interval_min=60)
+    assert last_success(conn) == {"2026-12-17T03:59:58Z"}
+
+
+def test_cycle_reads_the_saved_interval(conn, monkeypatch, caplog):
+    set_setting(conn, "interval.default", "60")
+    run_cycle(conn)
+    at(monkeypatch, "2026-12-17T03:30:00Z")
+    run_cycle(conn)
+    assert last_success(conn) == {NOW}
+    run_cycle(conn, interval_min=30)  # 이번 실행에만 쓰는 값
+    assert last_success(conn) == {"2026-12-17T03:30:00Z"}
+    at(monkeypatch, "2026-12-17T03:31:00Z")
+    set_setting(conn, "interval.default", "soon")
+    run_cycle(conn)
+    assert last_success(conn) == {"2026-12-17T03:31:00Z"}
+    assert "탐색 주기" in caplog.text
+
+
+def test_source_that_failed_is_due_again_at_once(conn, online):
+    online("huggingface", lambda r: httpx.Response(500))
+    run_cycle(conn, interval_min=60)
+    online("huggingface", lambda r: httpx.Response(200, json=[]))
+    run_cycle(conn, interval_min=60)
+    assert state(conn, "huggingface")[0] == NOW
+
+
+def test_clock_moved_back_does_not_stop_collection(conn, monkeypatch):
+    run_cycle(conn, interval_min=60)
+    at(monkeypatch, "2026-12-10T03:00:00Z")
+    run_cycle(conn, interval_min=60)
+    assert last_success(conn) == {"2026-12-10T03:00:00Z"}
+
+
+# --- 화면 ---
+
+
+def test_command_shows_each_source(conn):
+    result = invoke("sync")
+    assert result.exit_code == 0
+    for name in ("GitHub", "Hugging Face", "arXiv", "Hacker News"):
+        assert f"{name}: 수집 중" in result.output
+    assert "수집을 마쳤습니다" in result.output
+    assert run_row(conn)["status"] == "ok"
+
+
+def test_command_while_another_collection_runs(conn, tmp_path):
+    held = lock.acquire(tmp_path / "expandra.db")
+    try:
+        result = invoke("sync")
+    finally:
+        held.release()
+    assert result.exit_code == 1
+    assert "다른 수집이 실행 중" in result.output
+    assert conn.execute("SELECT count(*) FROM sync_run").fetchone()[0] == 0
+
+
+def test_command_shows_what_remains_of_a_failed_source(conn, online):
+    run_sync(conn)
+    kept = count(conn, "github")
+    online("github", lambda r: httpx.Response(500))
+    result = invoke("sync", lang="en")
+    assert result.exit_code == 0
+    local = f"{parse_utc(NOW).astimezone():%Y-%m-%d %H:%M}"
+    assert "GitHub: could not collect. (github: HTTP 500)" in result.output
+    assert f"Last success: {local}. The {kept} saved items" in result.output
+    assert "only part of the sources" in result.output
+
+
+def test_command_shows_the_resume_time(conn, online):
+    online("github", lambda r: limited("2026-12-17T04:30:00Z"))
+    first, second = invoke("sync"), invoke("sync")
+    assert (first.exit_code, second.exit_code) == (0, 0)
+    resume = f"{parse_utc('2026-12-17T04:30:00Z').astimezone():%Y-%m-%d %H:%M}"
+    assert f"나머지는 {resume}" in first.output
+    assert f"건너뜁니다. {resume}부터" in second.output
+    assert "마지막 성공: 없음" in second.output
+
+
+def test_command_when_everything_fails(online):
+    for source in SOURCES:
+        online(source, lambda r: httpx.Response(500))
+    result = invoke("sync")
+    assert result.exit_code == 2
+    assert "네트워크 연결을 확인" in result.output
