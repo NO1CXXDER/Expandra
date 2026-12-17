@@ -31,8 +31,10 @@ LISTS = ("topstories", "beststories", "newstories")
 # 링크가 이 사이트면 제목과 관계없이 AI 관련 글로 본다(§3.1).
 RELATED_HOSTS = frozenset({"github.com", "huggingface.co", "arxiv.org"})
 
-# 글이 연달아 이만큼 실패하면 출처 장애로 보고 멈춘다.
-_MAX_FAILURES = 3
+# 글이 연달아 3번, 또는 모두 합쳐 10번 실패하면 출처 장애로 보고 멈춘다. 실패 하나마다 다시
+# 시도하느라 7초를 기다리므로, 띄엄띄엄 실패해도 끝없이 이어 가지 않는다.
+_MAX_FAILURES_IN_A_ROW = 3
+_MAX_FAILURES = 10
 
 
 def open_client() -> SourceClient:
@@ -57,14 +59,16 @@ def search(
     """AI 관련 글을 찾는다. `terms`는 `search_terms(conn)`의 결과다. 검색어는 밖으로 보내지 않는다.
 
     `scan_max`는 열어 볼 글 수다. 실제 API를 조금만 불러 확인할 때 줄인다.
+    글을 하나도 읽지 못했으면 SourceError다. 성공으로 적히지 않게 하기 위해서다.
     """
-    keywords = terms.get("keywords", [])
+    keywords = [k for k in terms.get("keywords", []) if isinstance(k, str)]
     max_items = MAX_ITEMS[SOURCE]
     items: list[Candidate] = []
     opened = failures = in_a_row = 0
     error = None
     try:
-        for story_id in _story_ids(client, scan_max):
+        story_ids, list_error = _story_ids(client, scan_max)
+        for story_id in story_ids:
             try:
                 story = _fetch_story(client, story_id)
             except RateLimited:
@@ -74,11 +78,13 @@ def search(
                 failures += 1
                 in_a_row += 1
                 log.warning("Hacker News 글을 받지 못했습니다: %s", error)
-                if in_a_row >= _MAX_FAILURES:
+                if in_a_row >= _MAX_FAILURES_IN_A_ROW or failures >= _MAX_FAILURES:
                     break
                 continue
-            opened += 1
             in_a_row = 0
+            if story is None:
+                continue
+            opened += 1
             item = parse_story(story, story_id, now_utc())
             if item is not None and is_related(item, keywords):
                 items.append(item)
@@ -86,41 +92,57 @@ def search(
                     break
     except RateLimited as exc:
         return SearchResult(items, 0, exc.resume_at_utc, error, succeeded=opened)
-    if failures and not opened:
-        raise SourceError(error)
+    if not opened:
+        raise SourceError(error or f"{SOURCE}: no readable stories")
     if failures:
         error = f"{SOURCE}: {failures} stories failed ({error})"
+    error = error or list_error
     return SearchResult(items, 0, error=error, succeeded=opened)
 
 
-def _story_ids(client: SourceClient, limit: int) -> list[int]:
-    """세 목록을 순서대로 합쳐 앞에서부터 `limit`개. 이미 다 찼으면 뒤 목록은 부르지 않는다."""
+def _story_ids(client: SourceClient, limit: int) -> tuple[list[int], str | None]:
+    """세 목록을 순서대로 합쳐 앞에서부터 `limit`개와, 받지 못한 목록이 있으면 그 오류.
+
+    이미 다 찼으면 뒤 목록은 부르지 않는다. 뒤 목록이 실패해도 앞에서 받은 것은 쓴다.
+    """
     merged: dict[int, None] = {}
+    error = None
     for name in LISTS:
         if len(merged) >= limit:
             break
-        response = client.get(
-            f"{API}/{name}.json", fixture=fixture_name(name, ext="json")
-        )
-        if not response.ok:
-            raise SourceError(f"{SOURCE}: HTTP {response.status}")
-        ids = response.json()
-        if not isinstance(ids, list):
-            raise SourceError(f"{SOURCE}: unexpected response format")
+        try:
+            ids = _fetch_list(client, name)
+        except RateLimited:
+            raise
+        except SourceError as exc:
+            error = str(exc)
+            log.warning("Hacker News 목록 하나를 받지 못했습니다: %s", error)
+            continue
         merged.update(dict.fromkeys(i for i in ids if type(i) is int and i > 0))
     if not merged:
-        raise SourceError(f"{SOURCE}: no stories in response")
-    return list(merged)[:limit]
+        raise SourceError(error or f"{SOURCE}: no stories in response")
+    return list(merged)[:limit], error
+
+
+def _fetch_list(client: SourceClient, name: str) -> list:
+    response = client.get(f"{API}/{name}.json", fixture=fixture_name(name, ext="json"))
+    if not response.ok:
+        raise SourceError(f"{SOURCE}: HTTP {response.status}")
+    ids = response.json()
+    if not isinstance(ids, list):
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    return ids
 
 
 def _fetch_story(client: SourceClient, story_id: int) -> dict | None:
-    """글 하나. 없는 글이면 None(실제 API는 200과 `null`, 오프라인 모드는 404)."""
+    """글 하나. 없는 글이면 None(API는 200과 `null`을 준다).
+
+    404는 없는 글이 아니라 실패다. 오프라인 모드에서는 저장본이 빠졌다는 뜻이다.
+    """
     response = client.get(
         f"{API}/item/{story_id}.json",
         fixture=fixture_name("item", str(story_id), ext="json"),
     )
-    if response.status == 404:
-        return None
     if not response.ok:
         raise SourceError(f"{SOURCE}: HTTP {response.status}")
     data = response.json()
@@ -164,16 +186,21 @@ def parse_story(
 
 
 def _web_url(value) -> str | None:
-    """http · https 주소만(§4.2). 그 밖은 None."""
+    """http · https 주소만(§4.2). 그 밖은 None.
+
+    역슬래시나 사용자 정보가 든 주소는 보이는 사이트와 실제로 열리는 사이트가 다를 수 있어 버린다.
+    """
     url = (text_value(value) or "").strip()
-    return url if _host(url) else None
+    if not _host(url) or "\\" in url or "@" in urlsplit(url).netloc:
+        return None
+    return url
 
 
 def _host(url: str) -> str:
     """http · https 주소의 호스트. `www.`는 뺀다. 아니면 빈 문자열."""
     try:
         parts = urlsplit(url)
-        host = (parts.hostname or "").lower()
+        host = (parts.hostname or "").lower().rstrip(".")
     except ValueError:
         return ""
     return host.removeprefix("www.") if parts.scheme in ("http", "https") else ""

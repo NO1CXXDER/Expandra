@@ -165,7 +165,16 @@ def test_unreadable_entries_are_skipped_and_duplicates_dropped():
 
 def test_at_most_100_items():
     many = [entry(ident=f"http://arxiv.org/abs/2612.{i:05d}v1") for i in range(120)]
-    assert len(search_text(feed(*many)).items) == 100
+    items = search_text(feed(*many)).items
+    assert len(items) == 100
+    assert (items[0].external_id, items[-1].external_id) == ("2612.00000", "2612.00099")
+
+
+def test_oversized_dates_are_not_logged(caplog):
+    text = feed(entry()).replace("2026-12-10T18:59:59Z", "x" * 5000)
+    (item,) = search_text(text).items
+    assert item.published_at is None
+    assert all(len(r.getMessage()) < 500 for r in caplog.records)
 
 
 @pytest.mark.parametrize(

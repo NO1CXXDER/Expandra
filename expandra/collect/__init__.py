@@ -330,7 +330,8 @@ def int_value(value) -> int | None:
 
 def time_value(value) -> str | None:
     """출처의 시각 문자열을 DB 형식(UTC)으로 바꾼다."""
-    if not isinstance(value, str):
+    # 긴 값은 시각이 아니다. `parse_utc()`가 틀린 값을 로그에 그대로 남기므로 넘기지 않는다.
+    if not isinstance(value, str) or len(value) > 64:
         return None
     parsed = parse_utc(value)
     return None if parsed is None else format_utc(parsed)

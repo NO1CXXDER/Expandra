@@ -92,7 +92,8 @@ def test_lists_are_merged_in_order_without_duplicates():
 
 def test_opens_at_most_200_stories_from_the_front():
     ids = list(range(1, 151))
-    server = Server(top=ids, best=range(101, 301), new=[999], stories={})
+    off_topic = {i: story(i, "Gardening") for i in range(1, 301)}
+    server = Server(top=ids, best=range(101, 301), new=[999], stories=off_topic)
     result = hn.search(server.client, TERMS)
     assert server.opened() == list(range(1, 201))
     # 앞의 두 목록으로 200개가 찼으므로 new는 부르지 않는다(결과는 같다).
@@ -108,7 +109,7 @@ def test_stops_at_50_related_stories():
 
 
 def test_scan_max_limits_calls():
-    server = Server(top=range(1, 201), stories={})
+    server = Server(top=range(1, 201))
     hn.search(server.client, TERMS, scan_max=5)
     assert len(server.opened()) == 5
 
@@ -150,6 +151,9 @@ def test_keywords_match_whole_words_and_plurals(title, keyword, expected):
         ("https://github.com.evil.test/a", False),
         ("https://notgithub.com/a", False),
         ("https://example.test/?u=https://github.com/a/b", False),
+        ("https://evil.test\\@github.com/a/b", False),
+        ("https://user:pw@github.com/a", False),
+        ("https://GITHUB.COM./a/b", True),
         (None, False),
     ],
 )
@@ -238,6 +242,37 @@ def test_failures_in_a_row_stop_the_scan_and_keep_results():
     assert "3 stories failed" in result.error
 
 
+def test_scattered_failures_stop_at_ten():
+    bad = {f"item/{i}": httpx.Response(500) for i in range(2, 201, 2)}
+    server = Server(top=range(1, 201), override=bad)
+    result = hn.search(server.client, TERMS)
+    assert len(set(server.opened())) == 20
+    assert len(result.items) == 10 and "10 stories failed" in result.error
+
+
+def test_missing_stories_are_skipped_but_all_missing_is_a_source_error():
+    result = hn.search(Server(top=[1, 2], stories={2: story(2)}).client, TERMS)
+    assert [i.external_id for i in result.items] == ["2"]
+    assert result.succeeded == 1 and result.error is None
+    # 하나도 읽지 못했는데 성공으로 적히면 안 된다.
+    with pytest.raises(SourceError, match="no readable stories"):
+        hn.search(Server(top=[1, 2], stories={}).client, TERMS)
+
+
+@pytest.mark.parametrize("broken", [httpx.Response(500), httpx.Response(200, text="x")])
+def test_later_list_failure_keeps_the_first_list(broken):
+    server = Server(top=[1], new=[2], override={"beststories": broken})
+    result = hn.search(server.client, TERMS)
+    assert [i.external_id for i in result.items] == ["1", "2"]
+    assert result.error
+
+
+def test_odd_keywords_are_ignored():
+    server = Server(top=[1])
+    result = hn.search(server.client, {"keywords": [None, 5, ["llm"], "llm"]})
+    assert len(result.items) == 1
+
+
 def test_every_story_failing_is_a_source_error():
     bad = {f"item/{i}": httpx.Response(500) for i in (1, 2, 3)}
     with pytest.raises(SourceError, match="HTTP 500"):
@@ -284,5 +319,6 @@ def test_offline_mode_reads_fixtures(tmp_path, monkeypatch):
     monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
     monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
     with hn.open_client() as client:
-        # 저장본에 없는 2번 글은 없는 글로 본다.
-        assert [i.external_id for i in hn.search(client, TERMS).items] == ["1"]
+        result = hn.search(client, TERMS)
+    assert [i.external_id for i in result.items] == ["1"]
+    assert "1 stories failed" in result.error  # 2번 글의 저장본이 빠진 것을 알린다
