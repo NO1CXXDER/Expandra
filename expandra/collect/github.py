@@ -1,0 +1,213 @@
+"""GitHub 수집기(A). 협업 문서 §3.1.
+
+- `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
+- `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다.
+
+DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
+"""
+
+import logging
+import re
+from datetime import timedelta
+
+from expandra.collect import (
+    Candidate,
+    Detail,
+    DetailInterrupted,
+    DetailResult,
+    Query,
+    Release,
+    SearchResult,
+    fetch_document,
+    metric_values,
+    parse_items,
+    present,
+    run_details,
+    run_search,
+    text_list,
+    text_value,
+    time_value,
+)
+from expandra.collect.http import (
+    Response,
+    SourceClient,
+    SourceError,
+    fixture_name,
+    github_token,
+    safe_query,
+)
+from expandra.common.limits import GITHUB_CREATED_DAYS, MAX_ITEMS
+from expandra.common.timeutil import now_utc, parse_utc
+
+log = logging.getLogger(__name__)
+
+SOURCE = "github"
+API = "https://api.github.com"
+_VERSION = {"X-GitHub-Api-Version": "2022-11-28"}
+_JSON = {"Accept": "application/vnd.github+json", **_VERSION}
+_RAW = {"Accept": "application/vnd.github.raw+json", **_VERSION}
+
+# GitHub Topic에 쓸 수 있는 글자. 공백이 들면 `topic:` 뒤의 첫 단어만 Topic이 되어 질의가 달라진다.
+_TOPIC = re.compile(r"[a-z0-9][a-z0-9-]*")
+# 주소와 저장본 이름에 들어가므로 응답의 저장소 이름을 검사한다.
+_FULL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*/(?!\.{1,2}$)[A-Za-z0-9._-]+")
+
+
+def open_client() -> SourceClient:
+    """GitHub 클라이언트. 토큰은 환경 변수에 있을 때만 쓴다(§3.1)."""
+    return SourceClient(SOURCE, token=github_token())
+
+
+# --- 검색 ---------------------------------------------------------------------
+
+
+def build_queries(terms: dict[str, list[str]]) -> list[Query]:
+    """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다."""
+    since = parse_utc(now_utc()) - timedelta(days=GITHUB_CREATED_DAYS)
+    # is:public: 토큰에 비공개 저장소 권한이 있어도 공개 저장소만 찾는다(기획서 §6.1).
+    common = f"is:public fork:false archived:false created:>={since:%Y-%m-%d}"
+    queries = []
+    for term in terms.get("github_topics", []):
+        topic = safe_query(term)
+        if topic is None:
+            continue
+        if not _TOPIC.fullmatch(topic):
+            log.warning("GitHub Topic으로 쓸 수 없는 용어를 건너뜁니다.")
+            continue
+        queries.append(_query("topic", topic, f"topic:{topic} {common}"))
+    for term in terms.get("keywords", []):
+        keyword = safe_query(term)
+        if keyword is None:
+            continue
+        queries.append(
+            _query("keyword", keyword, f'"{keyword}" in:name,description {common}')
+        )
+    return queries
+
+
+def _query(kind: str, term: str, q: str) -> Query:
+    return Query(
+        url=f"{API}/search/repositories",
+        params={"q": q, "sort": "stars", "order": "desc"},
+        limit_param="per_page",
+        # 저장본 이름에는 날짜를 넣지 않는다. 시각을 바꿔도 같은 저장본을 읽기 위해서다.
+        fixture=fixture_name("search", kind, term, ext="json"),
+        bucket="search",
+        headers=_JSON,
+    )
+
+
+def search(
+    client: SourceClient, terms: dict[str, list[str]], query_offset: int
+) -> SearchResult:
+    """새 후보를 찾는다. `terms`는 `search_terms(conn)`의 결과다."""
+    return run_search(
+        client,
+        build_queries(terms),
+        offset=query_offset,
+        max_items=MAX_ITEMS[SOURCE],
+        parse=_parse_page,
+    )
+
+
+def _parse_page(response: Response) -> list[Candidate]:
+    data = response.json()
+    rows = data.get("items") if isinstance(data, dict) else None
+    return parse_items(SOURCE, rows, parse_repo)
+
+
+def is_public(repo: dict) -> bool:
+    """공개 저장소라고 확인되면 True. 공개 여부를 알 수 없으면 공개가 아닌 것으로 본다."""
+    return repo.get("private") is False and repo.get("visibility") in (None, "public")
+
+
+def parse_repo(repo: dict, captured_at: str) -> Candidate | None:
+    """저장소 정보 하나를 읽는다. 이름이 이상하거나, 공개가 아니거나, fork · 보관 저장소면
+    None(§5.1)."""
+    full_name = repo.get("full_name")
+    if not isinstance(full_name, str) or not _FULL_NAME.fullmatch(full_name):
+        return None
+    if not is_public(repo):
+        return None
+    fork, archived = bool(repo.get("fork")), bool(repo.get("archived"))
+    if fork or archived:
+        return None
+    owner, name = full_name.split("/")
+    homepage = (text_value(repo.get("homepage")) or "").strip()
+    if not homepage.lower().startswith(("http://", "https://")):
+        homepage = None
+    license_info = repo.get("license")
+    return Candidate(
+        source=SOURCE,
+        external_id=full_name,
+        url=f"https://github.com/{full_name}",
+        title=name,
+        captured_at=captured_at,
+        summary=text_value(repo.get("description")),
+        tags=text_list(repo.get("topics")),
+        language=text_value(repo.get("language")),
+        license=(
+            text_value(license_info.get("spdx_id"))
+            if isinstance(license_info, dict)
+            else None
+        ),
+        extra={
+            "owner": owner,
+            "homepage": homepage,
+            "fork": fork,
+            "archived": archived,
+        },
+        published_at=time_value(repo.get("created_at")),
+        metrics=metric_values(
+            stars=repo.get("stargazers_count"), forks=repo.get("forks_count")
+        ),
+    )
+
+
+# --- 상세 조회 ------------------------------------------------------------------
+
+
+def fetch_details(client: SourceClient, external_ids: list[str]) -> DetailResult:
+    """README와 최신 릴리스를 받는다. 없으면(404 · 401 · 403) None으로 남긴다."""
+    return run_details(SOURCE, external_ids, lambda name: _fetch_detail(client, name))
+
+
+def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
+    if not _FULL_NAME.fullmatch(full_name):
+        raise SourceError(f"{SOURCE}: bad repository name")
+    document = fetch_document(
+        client,
+        "readme",
+        f"{API}/repos/{full_name}/readme",
+        headers=_RAW,
+        fixture=fixture_name("readme", full_name, ext="md"),
+        doc_fixture=fixture_name("gh", full_name, ext="md"),
+        bucket="core",
+    )
+    try:
+        release = fetch_latest_release(client, full_name)
+    except SourceError as exc:  # 한도 초과(RateLimited) 포함
+        if document is None:
+            raise
+        # README는 이미 받았으므로 남긴다. 릴리스를 못 봤으니 조회 시각은 비워 둔다(§3.1).
+        raise DetailInterrupted(Detail(None, document=document), exc) from None
+    return Detail(document=document, release=release, checked_at=now_utc())
+
+
+def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None:
+    response = client.get(
+        f"{API}/repos/{full_name}/releases/latest",
+        headers=_JSON,
+        fixture=fixture_name("release", full_name, ext="json"),
+        bucket="core",
+    )
+    if not present(response):
+        return None
+    data = response.json()
+    tag = text_value(data.get("tag_name")) if isinstance(data, dict) else None
+    if tag is None:
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    url = text_value(data.get("html_url"))
+    if url and not url.startswith("https://github.com/"):
+        url = None
+    return Release(tag=tag, published_at=time_value(data.get("published_at")), url=url)
