@@ -14,6 +14,106 @@
   "x-ratelimit-reset": "1797566400",
   "x-ratelimit-resource": "core"
  },
+ "repo__expandra-fixture__agent-sandbox-lite.json": {
+  "x-ratelimit-remaining": "45",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__context-squeezer.json": {
+  "x-ratelimit-remaining": "48",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__dialect-bench.json": {
+  "x-ratelimit-remaining": "32",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__injected-asr.json": {
+  "x-ratelimit-remaining": "42",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__ko-asr.json": {
+  "x-ratelimit-remaining": "44",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__linux-only-asr.json": {
+  "x-ratelimit-remaining": "40",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__llm-cost-meter.json": {
+  "x-ratelimit-remaining": "46",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__local-chat-box.json": {
+  "x-ratelimit-remaining": "35",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__meeting-notes.json": {
+  "x-ratelimit-remaining": "38",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__ml-notebook-linter.json": {
+  "x-ratelimit-remaining": "36",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__negotiation-room.json": {
+  "x-ratelimit-remaining": "33",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__paper-quiz.json": {
+  "x-ratelimit-remaining": "37",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__prompt-ledger.json": {
+  "x-ratelimit-remaining": "50",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__reading-tutor.json": {
+  "x-ratelimit-remaining": "43",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__secret-prompts.json": {
+  "x-ratelimit-remaining": "41",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__sketch-diffusion.json": {
+  "x-ratelimit-remaining": "39",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__task-orchard.json": {
+  "x-ratelimit-remaining": "49",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__tiny-whisper-server.json": {
+  "x-ratelimit-remaining": "34",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__tool-relay.json": {
+  "x-ratelimit-remaining": "47",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "repo__expandra-fixture__voice-diary.json": {
+  "x-ratelimit-remaining": "31",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
  "search__keyword__agent.json": {
   "x-ratelimit-remaining": "7",
   "x-ratelimit-reset": "1797562860",

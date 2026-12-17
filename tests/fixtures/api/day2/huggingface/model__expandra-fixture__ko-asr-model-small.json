@@ -1,0 +1,28 @@
+{
+ "_id": "000000000000000000000006",
+ "id": "expandra-fixture/ko-asr-model-small",
+ "likes": 6,
+ "downloads": 40,
+ "downloadsAllTime": 40,
+ "gated": false,
+ "createdAt": "2026-12-17T20:00:00.000Z",
+ "tags": [
+  "safetensors",
+  "automatic-speech-recognition",
+  "ko",
+  "license:apache-2.0"
+ ],
+ "pipeline_tag": "automatic-speech-recognition",
+ "cardData": {
+  "license": "apache-2.0",
+  "language": [
+   "ko"
+  ]
+ },
+ "safetensors": {
+  "parameters": {
+   "F16": 61000000
+  },
+  "total": 61000000
+ }
+}

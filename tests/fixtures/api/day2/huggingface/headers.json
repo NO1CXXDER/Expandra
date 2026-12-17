@@ -1,4 +1,52 @@
 {
+ "model__expandra-fixture__code-sprout-3b.json": {
+  "ratelimit": "\"api\";r=485;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__dialect-asr-ko.json": {
+  "ratelimit": "\"api\";r=493;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__ko-asr-model-small.json": {
+  "ratelimit": "\"api\";r=490;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__ko-asr-model.json": {
+  "ratelimit": "\"api\";r=495;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__meeting-asr-en.json": {
+  "ratelimit": "\"api\";r=494;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__orchard-1b.json": {
+  "ratelimit": "\"api\";r=488;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__orchard-7b-instruct.json": {
+  "ratelimit": "\"api\";r=489;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__pebble-4b-chat-gguf.json": {
+  "ratelimit": "\"api\";r=486;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__pebble-4b-chat.json": {
+  "ratelimit": "\"api\";r=487;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__streaming-asr-ja.json": {
+  "ratelimit": "\"api\";r=492;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__tiny-asr-multi.json": {
+  "ratelimit": "\"api\";r=491;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
+ "model__expandra-fixture__untitled-finetune-12.json": {
+  "ratelimit": "\"api\";r=484;t=240",
+  "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
+ },
  "models__likes.json": {
   "ratelimit": "\"api\";r=498;t=240",
   "ratelimit-policy": "\"fixed window\";\"api\";q=500;w=300"
