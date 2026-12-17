@@ -182,6 +182,10 @@ def test_extract_links_ignores_the_rest(text):
         f"모델 다운로드: {HF}",
         f"사전 학습된 모델은 {HF} 에서 받을 수 있습니다.",
         f"Pretrained checkpoint: {HF}",
+        f"Korean ASR based on Whisper. Our model is available at {HF}.",
+        f"Korean ASR based on Whisper.\nModel: {HF}",
+        f"Install the requirements:\n\n```\npip install x\n```\n\n- Model: {HF}",
+        f"**Note: not affiliated with OpenAI**\n\nModel: {HF}",
         f"# Benchmark suite\n\nModel: {HF}",  # 문서 제목의 낱말은 상관없다
         f"## Comparison\n\ntext\n\n## Links\n\nModel: {HF}",
         f"<table><tr><td>Model</td><td><a href='{HF}'>link</a></td></tr></table>",
@@ -203,6 +207,7 @@ def test_declared_model(text):
         f"The source code for this model is in {GH}",
         f"> 공식 저장소: {GH}",
         f"코드는 {GH} 에서 확인할 수 있습니다.",
+        f"이 모델은 Whisper를 미세 조정했다. 이 프로젝트의 구현: {GH}",
         f"License: mit\nRepository: {GH}\nLanguage: ko",
     ],
 )
@@ -238,6 +243,9 @@ def test_declared_paper(text):
         f"| bob/m | 7.0 | [model]({HF}) |",
         f"bob/m | 7.0 | [model]({HF})",
         f"| 비교 대상 | [모델]({HF}) |",
+        f"| Baseline | Model |\n|---|---|\n| whisper | [Model]({HF}) |",
+        f"We compare with\n- Model: {HF}",
+        f"Compared with bob's work. The model is available at {HF}.",
         f"<table><tr><td>bob</td><td>7.0</td><td><a href='{HF}'>model</a></td></tr></table>",
         # 비교 · 의존 표현이 같은 문단의 앞이나 목록 항목, 여러 형식의 제목에 있다
         f"Compared to Whisper, bob's model is worse! Model: {HF}",

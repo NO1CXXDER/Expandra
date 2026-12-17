@@ -167,7 +167,7 @@ def _repos(day: int) -> list[dict]:
                 "html_url": f"https://github.com/{OWNER}/{name}",
                 "description": text,
                 "fork": False,
-                "created_at": f"{created}T01:00:00Z",
+                "created_at": f"{created}T09:00:00Z",
                 "homepage": None,
                 "stargazers_count": stars,
                 "language": language,

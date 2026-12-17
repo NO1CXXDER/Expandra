@@ -161,8 +161,8 @@ def extract_links(text: str | None) -> list[str]:
 #   1. 이름표: `Repository: <링크>`, `[Paper](<링크>)`, `모델: <링크>`
 #   2. 소유 · 공개 표현과 자료 이름: "our model", "official implementation",
 #      "code is available at", "이 프로젝트의 모델"
-# 비교 · 의존 · 인용을 뜻하는 말이 그 문장, 같은 문단의 앞 문장, 위의 제목에 있으면 밝힌 것으로
-# 보지 않는다. 세 칸 이상인 표는 비교 표일 때가 많아 보지 않는다.
+# 비교 · 의존 · 인용을 뜻하는 말이 그 문장이나 위의 제목에 있으면 밝힌 것으로 보지 않는다. 같은
+# 문단의 앞 문장에 있으면 "our", "이 프로젝트의"처럼 누구의 것인지 분명할 때만 인정한다. 세 칸 이상인 표는 비교 표일 때가 많아 보지 않는다.
 # 잘못 묶으면 남의 설치 안내가 섞이므로, 확실하지 않으면 묶지 않는 쪽을 고른다.
 
 # 이보다 뒤에 있는 문장은 보지 않는다.
@@ -215,11 +215,18 @@ _NOUN = {
         re.IGNORECASE,
     ),
 }
-_OWN = re.compile(
-    r"(?<![\w/-])(?:our|official(?:ly)?|available|released?|open-?sourced?"
+# 누구의 것인지 분명한 표현
+_MINE = re.compile(
+    r"(?<![\w/-])(?:our|official(?:ly)?"
     r"|this (?:project|repo|repository|model|paper|work|implementation|library|package|tool))"
     r"(?![\w/-])"
-    r"|공식|공개|배포|우리|저희|(?:확인할|받을|내려받을|다운로드할) 수|(?<![가-힣])[이본] ?(?:프로젝트|모델|저장소|논문|연구|구현|도구)",
+    r"|공식|우리|저희|(?<![가-힣])[이본] ?(?:프로젝트|모델|저장소|논문|연구|구현|도구)",
+    re.IGNORECASE,
+)
+# 공개했다는 표현. 남의 자료 이야기에서도 나오므로 앞 문장을 함께 본다.
+_OPEN = re.compile(
+    r"(?<![\w/-])(?:available|released?|open-?sourced?)(?![\w/-])"
+    r"|공개|배포|(?:확인할|받을|내려받을|다운로드할) 수",
     re.IGNORECASE,
 )
 _NOT_OWN = re.compile(
@@ -273,8 +280,8 @@ _MARK = "\x00"
 def _sentences(text: str) -> Iterator[str]:
     """자기 자료를 밝힌 것일 수 있는 문장만 내놓는다.
 
-    비교 · 관련 자료를 다루는 제목 아래, 세 칸 이상인 표, 같은 문단에서 비교 · 의존 표현이
-    나온 뒤의 문장은 뺀다.
+    비교 · 관련 자료를 다루는 제목이나 목록, 비교 표, 같은 문단에서 비교 · 의존 표현이 나온 뒤의
+    모호한 문장은 뺀다.
     """
     lines = text.splitlines()
     if lines and lines[0].strip() == "---":  # 모델 카드 머리의 YAML
@@ -285,6 +292,7 @@ def _sentences(text: str) -> Iterator[str]:
     headings: dict[int, bool] = {}  # 단계 → 비교 · 관련 자료 제목인가
     seen_heading = False
     current: list[str] = []
+    table: list[str] = []
     in_list = list_tainted = tainted = False
     fence = None
 
@@ -302,12 +310,23 @@ def _sentences(text: str) -> Iterator[str]:
             return _SENTENCE_END.split(paragraph)
         kept = []
         for sentence in _SENTENCE_END.split(paragraph):
-            tainted = tainted or _NOT_OWN.search(_without_urls(sentence)) is not None
-            if not tainted:
+            if _NOT_OWN.search(_without_urls(sentence)):
+                tainted = True
+            elif not tainted or _MINE.search(_without_urls(sentence)):
                 kept.append(sentence)
         # "We compare against:" 다음의 목록
         list_tainted = tainted and paragraph.rstrip(" *_").endswith((":", "："))
         return kept
+
+    def flush_table() -> list[str]:
+        """표 하나. 비교 표현이 한 칸에라도 있으면 표 전체를 보지 않는다."""
+        rows = [[c.strip() for c in row.strip("| ").split("|")] for row in table]
+        unrelated = _NOT_OWN.search(_without_urls(" ".join(table))) is not None
+        table.clear()
+        if unrelated or any(headings.values()):
+            return []
+        # 두 칸짜리 표는 '이름: 값'이다.
+        return [": ".join(cells) for cells in rows if len(cells) <= 2]
 
     def set_heading(level: int, title: str) -> None:
         nonlocal seen_heading, headings
@@ -325,13 +344,20 @@ def _sentences(text: str) -> Iterator[str]:
             continue
         if mark:
             yield from flush()
+            yield from flush_table()
             fence = mark.group(1)
+            list_tainted = False
             continue
         line = line.strip().lstrip(">").strip()
+        if table and not line.startswith("|"):
+            yield from flush_table()
         heading = _HEADING.match(line)
         item = _LIST_ITEM.match(line)
         underline = _UNDERLINE.fullmatch(line)
-        bold = None if _LINKISH.search(line) else _BOLD_LINE.fullmatch(line)
+        bold = _BOLD_LINE.fullmatch(line)
+        # `**Note: ...**` 같은 안내문이나 링크는 제목이 아니다.
+        if bold and (len(line.split()) > 4 or ":" in bold.group(2)):
+            bold = None
         if not line:
             yield from flush()
             in_list = tainted = False
@@ -356,24 +382,26 @@ def _sentences(text: str) -> Iterator[str]:
             in_list = list_tainted = tainted = False
         elif line.startswith("|"):
             yield from flush()
-            cells = [c.strip() for c in line.strip("| ").split("|")]
-            # 두 칸짜리 표는 '이름: 값'이다.
-            if len(cells) == 2 and not any(headings.values()):
-                yield ": ".join(cells)
-            elif len(cells) == 1 and not any(headings.values()):
-                yield cells[0]
+            list_tainted = False
+            table.append(line)
         else:
             if item:
+                after_text = bool(current) and not in_list
                 yield from flush()
+                # 빈 줄 없이 이어지는 목록은 앞 문장에 딸린 것이다.
+                list_tainted = list_tainted or (after_text and tainted)
                 in_list = True
                 line = item.group(1)
             if _FIELD_LINE.fullmatch(line) and not in_list:
                 yield from flush()
+                # 줄을 바꿔 새로 쓴 이름표다. "We compare against:" 다음 줄이면 이어진다.
+                tainted = list_tainted
                 current.append(line)
                 yield from flush()
             else:
                 current.append(line)
     yield from flush()
+    yield from flush_table()
 
 
 def _without_urls(text: str) -> str:
@@ -454,7 +482,7 @@ def _declared_in(sentence: str) -> set[str]:
     words = " ".join([*parts[::2], *(label for label, _ in links)])
     if _NOT_OWN.search(words):
         return set()
-    owned = _OWN.search(words) is not None
+    owned = (_MINE.search(words) or _OPEN.search(words)) is not None
     found = set()
     for before, number in zip(parts[::2], parts[1::2], strict=False):
         label, url = links[int(number)]
