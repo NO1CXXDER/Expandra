@@ -52,4 +52,12 @@ def source_lines(conn: sqlite3.Connection, report: SourceReport) -> list[str]:
         ).fetchone()[0]
         key = "collect.sync.kept" if kept else "collect.sync.kept_none"
         lines.append(t(key, last=local_time(report.last_success_at), count=kept))
+    if report.refreshed:
+        lines.append(t("collect.sync.refreshed", count=report.refreshed))
+    if report.refresh_limited:
+        resume = local_time(report.resume_at, round_up=True)
+        lines.append(t("collect.sync.refresh_limited", resume=resume))
+    if report.refresh_error is not None:
+        error = for_terminal(report.refresh_error)
+        lines.append(t("collect.sync.refresh_error", error=error))
     return lines

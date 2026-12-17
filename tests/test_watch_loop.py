@@ -200,10 +200,9 @@ def test_sources_are_due_whenever_the_loop_calls(conn, monkeypatch, back, expect
     real = watch._collect_source
 
     def collect(conn, source, *rest):
-        result = real(conn, source, *rest)
+        real(conn, source, *rest)
         if source == "github":
-            collected.append((world.real, result.state))
-        return result
+            collected.append((world.real, rest[-1][-1].state))
 
     def move_back():
         world.wall -= back

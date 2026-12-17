@@ -642,17 +642,17 @@ def use_day(monkeypatch, set_name):
 
 
 def test_day2_finds_the_new_release(conn, monkeypatch):
-    """검색과 저장(`run_sync`)이 끝난 뒤 부르면 ko-asr의 v1.1.0을 새 버전으로 돌려준다."""
+    """`run_sync()`가 검색을 저장한 뒤 갱신하면서 ko-asr의 v1.1.0을 새 버전으로 찾는다."""
     reports = {}
     for set_name in fixtures.DAYS:
-        started_at = use_day(monkeypatch, set_name)
-        run_sync(conn)
-        with github.open_client() as client:
-            reports[set_name] = refresh_source(conn, client, "github", started_at)
-    assert reports["day1"] == RefreshReport("github")  # 모두 방금 찾은 것이다
+        use_day(monkeypatch, set_name)
+        reports[set_name] = run_sync(conn).sources[0]
+    first = reports["day1"]  # 모두 방금 찾은 것이다
+    assert (first.refreshed, first.refresh_error, first.new_versions) == (0, None, [])
     tech_id = row(conn, "expandra-fixture/ko-asr")["tech_id"]
     assert reports["day2"].new_versions == [(tech_id, "v1.1.0")]
-    assert reports["day2"].error is None
+    assert reports["day2"].refreshed > 0
+    assert reports["day2"].refresh_error is None
 
 
 @pytest.mark.parametrize(

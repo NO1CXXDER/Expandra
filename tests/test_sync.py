@@ -196,7 +196,8 @@ def test_second_sync_continues_the_queries_and_skips_known_details(
     at(monkeypatch, "2026-12-17T05:00:00Z")
     run_sync(conn)
     assert state(conn, "github")[2] != first
-    assert set(paths) == {"/search/repositories"}
+    # 원문은 다시 받지 않는다. 릴리스는 지표 갱신이 다시 확인한다.
+    assert set(paths) == {"/search/repositories", "/repos/o/a/releases/latest"}
 
 
 def test_no_transaction_is_open_during_requests(conn, online):

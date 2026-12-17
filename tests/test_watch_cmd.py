@@ -1,11 +1,9 @@
 """`sync`와 `watch` 명령을 끝까지 돌리는 시험(협업 문서 §3.1, §8.2의 2 · 3 · 7번).
 
 저장본(§4.8)만 읽고, `watch`의 시계와 `sleep()`을 바꿔 넣으므로 실제로 기다리지 않는다.
-`ko-asr`의 `v1.1.0`은 지표 순환 갱신이 릴리스를 다시 조회해야 나온다. 여기서는 저장 결과에 새
-버전을 넣어 알림까지 이어지는지만 본다.
+둘째 날 `ko-asr`의 `v1.1.0`은 지표 순환 갱신이 릴리스를 다시 조회해서 찾는다.
 """
 
-import dataclasses
 import json
 import sqlite3
 import sys
@@ -81,6 +79,9 @@ def tech_of(conn, name):
     ).fetchone()[0]
 
 
+KO_ASR = ("new_version", "ko-asr", "v1.1.0")
+
+
 def new_names(conn, source=None):
     """둘째 날 처음 생긴 기술."""
     return {
@@ -93,21 +94,6 @@ def new_names(conn, source=None):
     }
 
 
-@pytest.fixture
-def new_release(monkeypatch):
-    """둘째 날 GitHub 저장 결과에 `ko-asr`의 `v1.1.0`을 넣는다."""
-    real = watch.save_items
-
-    def save(conn, source, *rest):
-        saved = real(conn, source, *rest)
-        if source == "github" and watch.now_utc() == DAY2:
-            found = [(tech_of(conn, "ko-asr"), "v1.1.0")]
-            return dataclasses.replace(saved, new_versions=found)
-        return saved
-
-    monkeypatch.setattr(watch, "save_items", save)
-
-
 # --- §8.2 2 · 3번: sync ---
 
 
@@ -118,24 +104,25 @@ def test_first_sync_has_no_alert(conn):
     assert recorded(conn) == []
 
 
-def test_second_day_alerts_new_techs(conn, monkeypatch):
+def test_second_day_alerts_the_new_release_and_new_techs(conn, monkeypatch):
     invoke("sync")
     day(monkeypatch, DAY2)
     result = invoke("sync")
     assert result.exit_code == 0
     names = new_names(conn)
     assert len(names) > 1
-    assert {(kind, name) for kind, name, _ in recorded(conn)} == {
-        ("new_tech", name) for name in names
-    }
-    assert f"알림 {len(names)}건" in result.output
+    found = recorded(conn)
+    assert found[0] == KO_ASR
+    assert set(found[1:]) == {("new_tech", name, None) for name in names}
+    assert f"알림 {len(names) + 1}건" in result.output
+    assert f"  새 버전: ko-asr v1.1.0 (ID {tech_of(conn, 'ko-asr')})\n" in result.output
     for name in names:
         assert f"새 기술: {name} (ID " in result.output
     # 결과 요약 뒤에 나온다.
     assert result.output.index("수집을 마쳤습니다") < result.output.index("알림 ")
 
 
-def test_new_version_reaches_the_screen_and_the_table(conn, monkeypatch, new_release):
+def test_new_version_reaches_the_screen_and_the_table(conn, monkeypatch):
     invoke("sync")
     day(monkeypatch, DAY2)
     tech = tech_of(conn, "ko-asr")
@@ -144,7 +131,7 @@ def test_new_version_reaches_the_screen_and_the_table(conn, monkeypatch, new_rel
     assert "Alerts: 1\n" in result.output
     assert f"  New version: ko-asr v1.1.0 (ID {tech})\n" in result.output
     assert "    https://github.com/expandra-fixture/ko-asr\n" in result.output
-    assert recorded(conn) == [("new_version", "ko-asr", "v1.1.0")]
+    assert recorded(conn) == [KO_ASR]
 
 
 @pytest.mark.parametrize("source", ["github", "huggingface", "arxiv", "hackernews"])
@@ -161,7 +148,12 @@ def test_source_that_first_succeeds_on_day2_is_silent(conn, monkeypatch, source)
     invoke("sync")
     first_time = new_names(conn, source)
     assert first_time
-    assert {name for _, name, _ in recorded(conn)} == new_names(conn) - first_time
+    found = recorded(conn)
+    assert {n for kind, n, _ in found if kind == "new_tech"} == (
+        new_names(conn) - first_time
+    )
+    # 첫날 GitHub를 받지 못했으면 v1.1.0이 처음 본 릴리스다.
+    assert (KO_ASR in found) == (source != "github")
 
 
 def test_db_error_while_alerting_keeps_the_collection(conn, monkeypatch, capsys):
@@ -183,14 +175,14 @@ def test_db_error_while_alerting_keeps_the_collection(conn, monkeypatch, capsys)
 # --- §8.2 7번: run_cycle()과 watch ---
 
 
-def test_cycles_leave_the_same_alerts_as_sync(conn, monkeypatch, new_release):
+def test_cycles_leave_the_same_alerts_as_sync(conn, monkeypatch):
     set_setting(conn, "interval.default", "120")
     run_cycle(conn)
     assert recorded(conn) == []
     day(monkeypatch, DAY2)
     run_id = run_cycle(conn)
     found = recorded(conn)
-    assert found[0] == ("new_version", "ko-asr", "v1.1.0")
+    assert found[0] == KO_ASR
     assert {name for kind, name, _ in found[1:]} == new_names(conn)
     assert {r[0] for r in conn.execute("SELECT run_id FROM alert")} == {run_id}
 
@@ -262,7 +254,8 @@ def test_watch_shows_alerts_of_the_next_day(conn, clock, monkeypatch):
     assert result.exit_code == 0
     names = new_names(conn)
     assert names and result.output.count("알림 ") == 1
-    assert f"알림 {len(names)}건" in result.output
+    assert f"알림 {len(names) + 1}건" in result.output
+    assert "새 버전: ko-asr v1.1.0" in result.output
 
 
 @pytest.mark.parametrize("saved", [None, "0", "abc"])
@@ -304,9 +297,7 @@ def test_db_and_lock_errors_exit_2(monkeypatch, capsys, clock, command, error):
         (["watch", "--interval", "30m"], 0, "끝냈습니다."),
     ],
 )
-def test_ctrl_c_while_collecting(
-    conn, monkeypatch, clock, new_release, command, code, message
-):
+def test_ctrl_c_while_collecting(conn, monkeypatch, clock, command, code, message):
     """먼저 저장한 출처의 알림은 다음 실행에서 새것이 아니므로 멈출 때 적고 보인다."""
 
     def stop(*args):
@@ -320,18 +311,20 @@ def test_ctrl_c_while_collecting(
     assert result.exit_code == code
     assert message in result.output
     assert "새 버전: ko-asr v1.1.0" in result.output
-    assert recorded(conn)[0] == ("new_version", "ko-asr", "v1.1.0")
+    assert recorded(conn)[0] == KO_ASR
     row = conn.execute("SELECT * FROM sync_run ORDER BY id DESC").fetchone()
     assert row["status"] == "partial" and row["finished_at"]
 
 
 @pytest.mark.parametrize(
     ("module", "name", "status"),
-    [(watch, "_finish", "partial"), (alerts, "filter_relevant", "ok")],
+    [
+        (watch, "_finish", "partial"),
+        (watch, "_run_report", "ok"),
+        (alerts, "filter_relevant", "ok"),
+    ],
 )
-def test_ctrl_c_after_the_last_source(
-    conn, monkeypatch, new_release, module, name, status
-):
+def test_ctrl_c_after_the_last_source(conn, monkeypatch, module, name, status):
     """모두 저장한 뒤 실행이나 알림을 적다가 멈춰도 실행을 닫고 알림을 남긴다."""
     run_sync(conn)
     day(monkeypatch, DAY2)

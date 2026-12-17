@@ -23,7 +23,13 @@ from expandra.common.timeutil import format_utc
 from expandra.i18n import t
 from expandra.monitor.alerts import alert_lines, load_alerts
 from expandra.monitor.screen import local_time, source_lines
-from expandra.monitor.watch import SourceReport, last_run_id, limit_error, run_cycle
+from expandra.monitor.watch import (
+    SourceReport,
+    last_run_id,
+    limit_error,
+    run_cycle,
+    split_errors,
+)
 
 # 한 번에 자는 최대 시간(초). 절전에서 깨어나거나 시계가 바뀐 것을 이 안에 알아챈다.
 _NAP_SEC = 30.0
@@ -115,22 +121,36 @@ def _source_report(
     saved: int | None,
     error: str | None,
 ) -> SourceReport:
-    """`sync_run`과 `source_state`의 기록에서 출처 하나의 결과를 되살린다."""
+    """`sync_run`과 `source_state`의 기록에서 출처 하나의 결과를 되살린다.
+
+    갱신한 건수는 기록에 없어 화면에도 없다(`sync_run.counts`는 검색에서 저장한 건수다).
+    """
     row = conn.execute(
         "SELECT last_success_at, resume_at FROM source_state WHERE source = ?",
         (source,),
     ).fetchone()
     last, resume = (None, None) if row is None else tuple(row)
+    error, refresh_error, refresh_limited = split_errors(source, error or "")
     limited = error is not None and limit_error(source, "") in error
     if saved is not None:
         state = "ok" if error is None else "partial"
     elif error is not None:
         state = "waiting" if limited else "failed"
     else:
-        # 기록이 없으면 부르지 않은 것이다. arXiv는 같은 UTC 날짜의 결과를 다시 쓴다(§3.1).
+        # 검색한 기록이 없으면 검색하지 않은 것이다. arXiv는 같은 UTC 날짜의 결과를 다시 쓴다(§3.1).
         same_day = last is not None and last[:10] == started_at[:10]
         state = "today" if source == "arxiv" and same_day else "not_due"
-    return SourceReport(source, state, saved or 0, error, resume, last, limited)
+    return SourceReport(
+        source,
+        state,
+        saved or 0,
+        error,
+        resume,
+        last,
+        limited,
+        refresh_limited=refresh_limited,
+        refresh_error=refresh_error,
+    )
 
 
 def _interval_text(minutes: int) -> str:

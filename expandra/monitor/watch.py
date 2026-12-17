@@ -6,10 +6,11 @@
 출처마다 네트워크에서 모두 받은 뒤, 항목과 출처 상태를 한 트랜잭션으로 저장한다. 한 출처가
 실패해도 나머지는 계속하고, 실패한 출처의 자료는 쓰지 않는다.
 
+새 후보를 저장한 출처는 이어서 기존 관심 항목의 지표를 갱신한다(`refresh.py`). 주기가 되지 않은
+출처도 갱신은 한다.
+
 모두 저장한 뒤 새 기술과 새 버전의 알림을 `alert`에 적는다(`alerts.py`). 화면에는 부르는 쪽이
 `load_alerts()`로 읽어 보인다.
-
-아직 없는 것(12/19): 기존 관심 항목의 지표 순환 갱신.
 """
 
 import contextlib
@@ -20,7 +21,7 @@ import re
 import sqlite3
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from expandra.collect.http import SourceClient, SourceError
 from expandra.common.limits import SOURCES
 from expandra.common.timeutil import now_utc, parse_utc
 from expandra.monitor.alerts import record_alerts
+from expandra.monitor.refresh import RefreshReport, refresh_source
 from expandra.recommend.profile import search_terms
 from expandra.refine.merge import SaveResult, current_tech_id, save_items
 from expandra.store import lock
@@ -66,7 +68,7 @@ _DETAIL_ROUNDS = 2
 class SourceReport:
     """출처 하나의 결과.
 
-    `state`:
+    `state`는 새 후보 검색의 결과다. 지표 갱신의 문제는 `refresh_*`에 따로 있다.
     - "ok": 모두 받았다
     - "partial": 받은 것은 저장했고 일부를 다음 실행으로 미뤘다
     - "failed": 저장한 자료가 없다
@@ -78,12 +80,22 @@ class SourceReport:
     source: str
     state: str
     saved: int = 0
-    error: str | None = None  # sync_run.errors에 적는 글
+    error: str | None = None  # 검색에서 받지 못한 것의 이유
     resume_at: str | None = None  # 다음에 부를 수 있는 시각. 모두 받았어도 있을 수 있다
     last_success_at: str | None = None  # 이번 실행 전의 마지막 성공
     limited: bool = False  # 한도 때문에 남은 조회를 미뤘다
     new_tech_ids: list[int] = field(default_factory=list)
     new_versions: list[tuple[int, str]] = field(default_factory=list)
+    refreshed: int = 0  # 지표를 갱신한 기존 항목 수
+    refresh_limited: bool = False  # 한도 때문에 남은 갱신을 미뤘다
+    refresh_error: str | None = (
+        None  # 한도가 아닌 이유로 갱신하지 못한 것이 있으면 그 이유
+    )
+
+    @property
+    def stored(self) -> bool:
+        """이번 실행에서 받아 저장한 것이 있다."""
+        return self.state in ("ok", "partial") or self.refreshed > 0
 
 
 @dataclass(frozen=True)
@@ -156,9 +168,36 @@ def last_run_id(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT coalesce(max(id), 0) FROM sync_run").fetchone()[0]
 
 
+_LIMITED = "rate limited until "
+
+
 def limit_error(source: str, resume_at: str) -> str:
     """한도에 걸린 출처의 `sync_run.errors`에 적는 글. `loop.py`가 이것으로 한도를 알아본다."""
-    return f"{source}: rate limited until {resume_at}"
+    return f"{source}: {_LIMITED}{resume_at}"
+
+
+def join_errors(report: SourceReport) -> str | None:
+    """`sync_run.errors`에 적는 글. 검색의 이유 뒤에 갱신의 이유를 잇는다."""
+    limit = f"{_LIMITED}{report.resume_at}" if report.refresh_limited else None
+    refresh = "; ".join(e for e in (report.refresh_error, limit) if e)
+    if refresh:
+        refresh = _refresh_mark(report.source) + refresh
+    return "; ".join(e for e in (report.error, refresh) if e) or None
+
+
+def split_errors(source: str, text: str) -> tuple[str | None, str | None, bool]:
+    """`join_errors()`가 이은 글을 `SourceReport`의 (error, refresh_error, refresh_limited)로 나눈다."""
+    search, _, refresh = text.partition(_refresh_mark(source))
+    error, limited, _ = refresh.partition(_LIMITED)
+    return (
+        search.removesuffix("; ") or None,
+        error.removesuffix("; ") or None,
+        bool(limited),
+    )
+
+
+def _refresh_mark(source: str) -> str:
+    return f"{source} refresh: "
 
 
 # --- 실행 하나 ------------------------------------------------------------------
@@ -208,25 +247,24 @@ def _run(
     try:
         terms = search_terms(conn)
         for source in SOURCES:
-            report = _collect_source(
-                conn, source, terms, run_id, started_at, interval_min, progress
+            _collect_source(
+                conn, source, terms, run_id, started_at, interval_min, progress, reports
             )
-            reports.append(report)
             if progress is not None:
-                progress(source, report)
+                progress(source, reports[-1])
         status = _run_status(reports)
         _finish(conn, run_id, status, reports)
     except BaseException:
         # Ctrl+C나 DB 오류. 이미 저장한 출처는 남아 있다.
         _finish_interrupted(conn, run_id, reports)
         raise
-    report = _run_report(conn, run_id, status, reports)
     try:
+        report = _run_report(conn, run_id, status, reports)
         record_alerts(conn, report)
     except KeyboardInterrupt:
         # 적던 것은 되돌아갔다. 다음 실행에서는 새것이 아니므로 다시 적고 멈춘다.
         with contextlib.suppress(sqlite3.Error):
-            record_alerts(conn, report)
+            record_alerts(conn, _run_report(conn, run_id, status, reports))
         raise
     return report
 
@@ -254,11 +292,15 @@ def _alive(conn: sqlite3.Connection, tech_ids) -> list[int]:
 
 
 def _run_status(reports: list[SourceReport]) -> str:
-    """부른 출처가 모두 실패했으면 "failed". 부르지 않은 출처는 성공으로 치지 않는다."""
+    """부른 출처가 모두 실패했으면 "failed". 부르지 않은 출처는 성공으로 치지 않는다.
+
+    지표 갱신만 못 했으면 "failed"가 아니라 "partial"이다.
+    """
     states = {report.state for report in reports}
     if not states & {"partial", "failed", "waiting"}:
-        return "ok"
-    if "failed" in states and not states & {"ok", "partial"}:
+        missed = any(r.refresh_limited or r.refresh_error for r in reports)
+        return "partial" if missed else "ok"
+    if "failed" in states and not any(report.stored for report in reports):
         return "failed"
     return "partial"
 
@@ -267,7 +309,7 @@ def _finish(
     conn: sqlite3.Connection, run_id: int, status: str, reports: list[SourceReport]
 ) -> None:
     counts = {r.source: r.saved for r in reports if r.state in ("ok", "partial")}
-    errors = {r.source: r.error for r in reports if r.error}
+    errors = {r.source: text for r in reports if (text := join_errors(r))}
     with conn:
         conn.execute(
             "UPDATE sync_run SET finished_at = ?, status = ?, counts = ?, errors = ? "
@@ -280,7 +322,7 @@ def _finish_interrupted(
     conn: sqlite3.Connection, run_id: int, reports: list[SourceReport]
 ) -> None:
     """멈춘 실행을 기록한다. 먼저 저장한 출처의 알림도 적는다. 다음 실행에서는 새것이 아니다."""
-    saved = any(report.state in ("ok", "partial") for report in reports)
+    saved = any(report.stored for report in reports)
     status = "partial" if saved else "failed"
     try:
         _finish(conn, run_id, status, reports)
@@ -300,29 +342,62 @@ def _collect_source(
     started_at: str,
     interval_min: int | None,
     progress: Progress | None,
-) -> SourceReport:
+    reports: list[SourceReport],
+) -> None:
+    """출처 하나를 검색해 저장하고, 같은 클라이언트로 기존 항목의 지표를 갱신한다.
+
+    결과는 `reports`에 넣는다. 검색을 저장하면 바로 넣고 갱신한 뒤 고친다. 갱신하다 DB 오류나
+    Ctrl+C로 멈춰도, 이미 저장한 것의 기록과 알림이 남게 하기 위해서다.
+    """
     state = _read_state(conn, source)
     last = state.last_success_at
     now = parse_utc(started_at)
     resume = _time(state.resume_at)
     if resume is not None and now < resume:
         error = limit_error(source, state.resume_at)
-        return SourceReport(
-            source, "waiting", 0, error, state.resume_at, last_success_at=last
+        reports.append(
+            SourceReport(
+                source, "waiting", 0, error, state.resume_at, last_success_at=last
+            )
         )
-    if not _is_due(_time(last), now, interval_min):
-        return SourceReport(source, "not_due", last_success_at=last)
-
-    if progress is not None:
+        return
+    due = _is_due(_time(last), now, interval_min)
+    if due and progress is not None:
         progress(source, None)
+    try:
+        opened = _COLLECTORS[source].open_client()
+    except Exception as exc:
+        reports.append(_failed(conn, source, exc, None, last))
+        return
+    with opened as client:
+        if due:
+            report = _search(conn, client, source, terms, state, run_id, started_at)
+        else:
+            report = SourceReport(source, "not_due", last_success_at=last)
+        reports.append(report)
+        # 한도에 걸렸거나 실패한 출처의 남은 조회를 멈춘다(§3.1). 주기가 되지 않았어도 갱신은 한다.
+        if report.state != "failed" and not report.limited:
+            reports[-1] = _refresh(conn, client, report, started_at)
+
+
+def _search(
+    conn: sqlite3.Connection,
+    client: SourceClient,
+    source: str,
+    terms: dict[str, list[str]],
+    state: _State,
+    run_id: int,
+    started_at: str,
+) -> SourceReport:
+    """새 후보를 찾아 저장한다. 출처의 실패는 예외가 아니라 결과로 돌려준다."""
+    last = state.last_success_at
     blocked_until = None
     try:
-        with _COLLECTORS[source].open_client() as client:
-            try:
-                fetched = _fetch(conn, client, source, terms, state, run_id)
-            finally:
-                # 실패했더라도 한도를 다 썼으면 재개 시각은 지켜야 한다.
-                blocked_until = client.next_allowed_at()
+        try:
+            fetched = _fetch(conn, client, source, terms, state, run_id)
+        finally:
+            # 실패했더라도 한도를 다 썼으면 재개 시각은 지켜야 한다.
+            blocked_until = client.next_allowed_at()
         if fetched is None:
             return SourceReport(source, "today", last_success_at=last)
         found, detail = fetched
@@ -331,19 +406,7 @@ def _collect_source(
     except sqlite3.Error:
         raise
     except Exception as exc:
-        # 한 출처의 실패로 나머지를 멈추지 않는다(§3.1). SourceError의 글에는 토큰과 검색어가
-        # 없다. 예상하지 못한 오류의 글에는 응답 내용이 있을 수 있어 종류만 적는다.
-        known = isinstance(exc, SourceError)
-        error = str(exc) if known else f"{source}: {type(exc).__name__}"
-        log.warning("%s 수집에 실패했습니다: %s", source, error)
-        if not known:
-            where = traceback.format_tb(exc.__traceback__)  # 오류의 글은 넣지 않는다
-            log.debug("예상하지 못한 오류\n%s", "".join(where))
-        if blocked_until is not None:
-            _save_resume(conn, source, blocked_until)
-        return SourceReport(
-            source, "failed", 0, error, blocked_until, last_success_at=last
-        )
+        return _failed(conn, source, exc, blocked_until, last)
     except BaseException:
         # Ctrl+C로 멈춰도 재개 시각은 지킨다. 적지 못해도 멈추는 것이 먼저다.
         if blocked_until is not None:
@@ -361,7 +424,7 @@ def _collect_source(
     elif found.succeeded or deferred_until is not None:
         outcome = "partial"
     else:
-        outcome = "failed"  # 모든 질의가 거절됐다. 다음 실행은 이어지는 질의를 쓴다
+        outcome = "failed"  # 성공한 질의가 없다. 다음 실행은 이어지는 질의를 쓴다
     return SourceReport(
         source,
         outcome,
@@ -372,6 +435,61 @@ def _collect_source(
         limited=deferred_until is not None,
         new_tech_ids=saved.new_tech_ids,
         new_versions=saved.new_versions,
+    )
+
+
+def _failed(
+    conn: sqlite3.Connection,
+    source: str,
+    exc: Exception,
+    blocked_until: str | None,
+    last: str | None,
+) -> SourceReport:
+    """한 출처의 실패로 나머지를 멈추지 않는다(§3.1).
+
+    SourceError의 글에는 토큰과 검색어가 없다. 예상하지 못한 오류의 글에는 응답 내용이 있을 수
+    있어 종류만 적는다.
+    """
+    error = str(exc) if isinstance(exc, SourceError) else _unexpected(source, exc)
+    log.warning("%s 수집에 실패했습니다: %s", source, error)
+    if blocked_until is not None:
+        _save_resume(conn, source, blocked_until)
+    return SourceReport(source, "failed", 0, error, blocked_until, last_success_at=last)
+
+
+def _unexpected(source: str, exc: Exception) -> str:
+    where = traceback.format_tb(exc.__traceback__)  # 오류의 글은 넣지 않는다
+    log.debug("예상하지 못한 오류\n%s", "".join(where))
+    return f"{source}: {type(exc).__name__}"
+
+
+def _refresh(
+    conn: sqlite3.Connection,
+    client: SourceClient,
+    report: SourceReport,
+    started_at: str,
+) -> SourceReport:
+    """기존 항목의 지표를 갱신하고 결과를 더한다(§3.1 "지표 기록과 갱신").
+
+    갱신의 문제로 검색 결과(`state`, `error`)를 바꾸지 않고 `refresh_*`에 따로 적는다.
+    재개 시각은 `refresh_source()`가 직접 저장하므로 여기서 다시 쓰지 않는다.
+    """
+    source = report.source
+    try:
+        done = refresh_source(conn, client, source, started_at)
+    except sqlite3.Error:
+        raise
+    except Exception as exc:
+        done = RefreshReport(source, error=_unexpected(source, exc))
+        log.warning("%s 지표 갱신에 실패했습니다: %s", source, done.error)
+    versions = dict.fromkeys([*report.new_versions, *done.new_versions])
+    return replace(
+        report,
+        resume_at=_latest(report.resume_at, done.resume_at),
+        new_versions=list(versions),
+        refreshed=done.refreshed,
+        refresh_limited=done.limited,
+        refresh_error=done.error and done.error.removeprefix(f"{source}: "),
     )
 
 
