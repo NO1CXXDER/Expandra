@@ -1,0 +1,13 @@
+{
+  "fields": [
+    "speech-recognition"
+  ],
+  "keywords": [],
+  "languages": [
+    "ko"
+  ],
+  "os": "linux",
+  "memory_gb": 16,
+  "accelerator": "nvidia",
+  "allow_remote_api": 0
+}

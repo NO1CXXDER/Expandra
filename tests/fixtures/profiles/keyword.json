@@ -1,0 +1,15 @@
+{
+  "fields": [
+    "speech-recognition"
+  ],
+  "keywords": [
+    "meeting minutes"
+  ],
+  "languages": [
+    "ko"
+  ],
+  "os": "macos",
+  "memory_gb": 16,
+  "accelerator": "apple",
+  "allow_remote_api": 0
+}
