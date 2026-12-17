@@ -385,6 +385,20 @@ def test_absent_document_is_recorded_and_keeps_the_old_one(conn):
     assert rows(conn, "SELECT body FROM document") == [("# old",)]
 
 
+def test_interrupted_detail_keeps_the_document_and_is_looked_up_again(conn):
+    # README는 받고 릴리스는 한도에 걸렸다.
+    partial = Detail(checked_at=None, document=Document("readme", f"see {HF}"))
+    save_items(conn, "github", [github()], {"lab/ko-asr": partial})
+    row = item(conn, "lab/ko-asr")
+    assert row["detail_checked_at"] is None
+    assert json.loads(row["links"]) == [HF]
+    assert rows(conn, "SELECT body FROM document") == [(f"see {HF}",)]
+    # 다음에 받은 릴리스는 처음 보는 것이므로 '새 버전'이 아니다
+    full = readme("# done", at=T2, release=release("v1.0.0", 1))
+    assert save_items(conn, "github", [], {"lab/ko-asr": full}).new_versions == []
+    assert item(conn, "lab/ko-asr")["detail_checked_at"] == T2
+
+
 def test_detail_of_unknown_item_is_ignored(conn):
     save_items(conn, "github", [], {"no/where": readme("x")})
     assert rows(conn, "SELECT * FROM document") == []
@@ -398,13 +412,16 @@ def test_own_links_are_left_out(conn):
 
 def test_abstract_and_story_links(conn):
     long = "a " * 600 + f"Code: {GH}"
-    save_items(conn, "arxiv", [paper(summary=long)])
+    links = [f"{GH}를", "https://example.com/x"]  # 수집기는 찾은 주소를 그대로 준다
+    save_items(conn, "arxiv", [paper(summary=long, links=links)])
     row = item(conn, "2612.00001")
     assert len(row["summary"]) <= 1000
     assert json.loads(row["links"]) == [GH]  # 잘리기 전 원문에서 찾는다
-    story = Candidate("hackernews", "7", f"{GH}#readme", "Show HN: ko-asr", T1)
+    page = f"{GH}#readme"
+    story = Candidate("hackernews", "7", page, "Show HN: ko-asr", T1, links=[page])
     save_items(conn, "hackernews", [story])
     assert json.loads(item(conn, "7")["links"]) == [GH]
+    assert item(conn, "7")["url"] == page  # 글이 가리키는 주소 그대로
 
 
 @pytest.mark.parametrize(
@@ -766,16 +783,9 @@ def test_new_version_points_to_the_merged_tech(conn):
 
 
 def test_arxiv_version_is_recorded_without_notice(conn):
-    class Versioned(Candidate):
-        """arXiv 수집기의 Candidate에는 `version`이 있다."""
-
-        version = Release("v2", T1, f"{AX}v2")
-
-    values = {f: getattr(paper(), f) for f in Candidate.__dataclass_fields__}
-    values.pop("version", None)
     for at in (T1, T2):
-        candidate = Versioned(**{**values, "captured_at": at})
-        assert save_items(conn, "arxiv", [candidate]).new_versions == []
+        found = paper(at=at, version=Release("v2", T1, f"{AX}v2"))
+        assert save_items(conn, "arxiv", [found]).new_versions == []
     assert rows(conn, "SELECT tag, url, first_seen FROM item_version") == [
         ("v2", f"{AX}v2", T1)
     ]

@@ -17,6 +17,7 @@ from functools import cache
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from expandra.common.timeutil import now_utc
 from expandra.refine.clean import clean_summary, clean_title, drop_comments
 from expandra.refine.version import record_version
 
@@ -578,7 +579,7 @@ def save_items(
     상태(`source_state`)도 같은 블록에서 쓴다. 중간에 실패하면 아무것도 남기지 않는다.
 
     `new_tech_ids`는 이 호출이 끝난 때의 것이다. 같은 실행에서 뒤에 저장한 출처와 합쳐져
-    사라질 수 있으므로, 알릴 때는 `tech`에 아직 있는지 다시 본다.
+    사라질 수 있으므로, 알릴 때는 `current_tech_id()`로 다시 본다.
     """
     new_tech_ids: list[int] = []
     versions: list[tuple[int, str]] = []
@@ -637,10 +638,8 @@ def _save_candidate(
     }
     # GitHub · HF의 링크는 원문(README · 모델 카드)을 받을 때 적는다. 초록과 HN 글의 링크는
     # 검색 응답에 들어 있다.
-    if source == "arxiv":
-        values["links"] = _links_json(candidate.summary, source, external_id)
-    elif source == "hackernews":
-        values["links"] = _links_json(candidate.url, source, external_id)
+    if source in ("arxiv", "hackernews"):
+        values["links"] = _links_json("\n".join(candidate.links), source, external_id)
 
     item = _find_item(conn, source, external_id)
     created_tech = None
@@ -670,7 +669,7 @@ def _save_candidate(
         )
     save_metrics(conn, item_id, candidate.captured_at, candidate.metrics)
     # arXiv 버전. 적기만 하고 알리지 않는다(§3.1).
-    version = getattr(candidate, "version", None)
+    version = candidate.version
     if version is not None:
         record_version(
             conn,
@@ -703,8 +702,11 @@ def _save_detail(conn: sqlite3.Connection, item, detail: "Detail") -> str | None
     """원문과 릴리스를 적는다. 새 버전으로 알릴 릴리스면 그 태그를 돌려준다.
 
     원문이 '없음'이어도 예전에 받은 원문은 지우지 않는다(401 · 403은 잠깐일 수 있다).
+    `checked_at`이 None이면 릴리스를 보기 전에 멈춘 것이다. 받은 원문만 적고
+    `detail_checked_at`은 그대로 두어, 다음 실행에서 다시 조회하게 한다.
     """
     item_id = item["id"]
+    seen_at = detail.checked_at or now_utc()
     if detail.document is not None:
         conn.execute(
             "INSERT INTO document (item_id, kind, body, sha256, fetched_at) "
@@ -716,7 +718,7 @@ def _save_detail(conn: sqlite3.Connection, item, detail: "Detail") -> str | None
                 detail.document.kind,
                 detail.document.body,
                 detail.document.sha256,
-                detail.checked_at,
+                seen_at,
             ),
         )
         conn.execute(
@@ -734,12 +736,13 @@ def _save_detail(conn: sqlite3.Connection, item, detail: "Detail") -> str | None
             detail.release.tag,
             published_at=detail.release.published_at,
             url=detail.release.url,
-            seen_at=detail.checked_at,
+            seen_at=seen_at,
         )
-    conn.execute(
-        "UPDATE item SET detail_checked_at = ? WHERE id = ?",
-        (detail.checked_at, item_id),
-    )
+    if detail.checked_at is not None:
+        conn.execute(
+            "UPDATE item SET detail_checked_at = ? WHERE id = ?",
+            (detail.checked_at, item_id),
+        )
     # 처음 받은 릴리스는 '새 버전'이 아니다(§3.1 "미룬 조회").
     if is_new and item["detail_checked_at"] is not None:
         return detail.release.tag
@@ -756,6 +759,17 @@ def _links_json(text: str | None, source: str, external_id: str) -> str:
 
 
 # --- 같은 기술 찾기와 합치기(§3.1 "동일 기술", "기술 합치기") -------------------------------
+
+
+def current_tech_id(conn: sqlite3.Connection, tech_id: int) -> int | None:
+    """합쳐져 사라진 기술이면 남은 기술의 ID. 어디에도 없으면 None."""
+    if _tech_exists(conn, tech_id):
+        return tech_id
+    # 합칠 때 예전 별칭도 새 ID로 고치므로 한 번만 따라가면 된다.
+    row = conn.execute(
+        "SELECT new_id FROM tech_alias WHERE old_id = ?", (tech_id,)
+    ).fetchone()
+    return None if row is None else row["new_id"]
 
 
 def _item_for_url(conn: sqlite3.Connection, url: str):
