@@ -18,6 +18,7 @@ import email.utils
 import getpass
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -147,6 +148,14 @@ class ResponseTooLarge(SourceError):
     """응답이 `MAX_BODY_BYTES`보다 크다. 다시 불러도 같다."""
 
 
+def _utc_text(epoch: float) -> str:
+    """epoch 초를 DB 형식으로 바꾼다. 소수점 아래는 올려서, 재개 시각 전에 부르지 않게 한다."""
+    try:
+        return format_utc(datetime.fromtimestamp(math.ceil(epoch), UTC))
+    except (OverflowError, OSError, ValueError):
+        return format_utc(datetime.now(UTC))
+
+
 class RateLimited(SourceError):
     """한도에 걸렸고 재개까지 60초보다 오래 남았다. 그 출처의 남은 조회를 멈춘다."""
 
@@ -158,10 +167,7 @@ class RateLimited(SourceError):
     @property
     def resume_at_utc(self) -> str:
         """`source_state.resume_at`에 적을 UTC 문자열."""
-        try:
-            return format_utc(datetime.fromtimestamp(self.resume_at, UTC))
-        except (OverflowError, OSError, ValueError):
-            return format_utc(datetime.now(UTC))
+        return _utc_text(self.resume_at)
 
 
 # --- 응답 ---------------------------------------------------------------------
@@ -272,7 +278,8 @@ class SourceClient:
     - `bucket`(get의 인자): 한도를 따로 세는 묶음. GitHub는 `"search"`와 `"core"` 중 하나를
       꼭 준다. 검색 한도가 바닥나도 README 조회는 막지 않기 위해서다.
     - `recorder`: 성공(2xx) 응답을 저장본으로 남길 때 쓴다(개발용). 404 등은 남기지 않는다.
-      저장본이 없으면 오프라인 모드가 404로 돌려주기 때문이다.
+      저장본이 없으면 오프라인 모드가 404로 돌려주기 때문이다. 토큰과 함께 쓸 수 없다.
+      인증한 응답에는 공개되지 않은 자료가 들어 있을 수 있기 때문이다(§5.1).
     - `transport`, `sleep`, `clock`, `monotonic`: 시험용. `clock`은 재개 시각(벽시계),
       `monotonic`은 요청 간격에 쓴다.
     """
@@ -294,6 +301,8 @@ class SourceClient:
             raise ValueError(f"unknown source: {source}")
         if token and source != "github":
             raise ValueError("token is only for github")
+        if token and recorder is not None:
+            raise ValueError("recorder cannot be used with a token")
         self.source = source
         if source == "arxiv":
             min_interval = max(min_interval, ARXIV_MIN_INTERVAL_SEC)
@@ -330,6 +339,16 @@ class SourceClient:
         if self._http is not None:
             self._http.close()
             self._http = None
+
+    def next_allowed_at(self) -> str | None:
+        """남은 한도가 없는 묶음이 있으면 다시 부를 수 있는 가장 늦은 시각(UTC), 없으면 None.
+
+        마지막 응답이 성공이면서 한도를 다 썼으면 결과의 `resume_at`은 비어 있다. 부르는 쪽은
+        클라이언트를 닫기 전에 이 값을 읽어 `source_state.resume_at`에 적는다. 조회가 성공한
+        것은 그대로이므로 실행 상태를 `partial`로 바꾸지 않는다.
+        """
+        until = max(self._blocked.values(), default=0.0)
+        return _utc_text(until) if until > self._clock() else None
 
     def __repr__(self) -> str:  # 토큰이 든 헤더를 보이지 않는다
         mode = "offline" if self.offline else "online"
@@ -514,15 +533,20 @@ class SourceClient:
     def _block(self, response: Response, bucket: str, until: float) -> None:
         """재개 시각까지 묶음을 막는다. 부르는 쪽이 또 불러도 서버로 나가지 않는다(§3.1).
 
-        GitHub의 2차 한도(남은 한도가 0이 아님)는 검색과 일반 API를 가리지 않으므로 둘 다 막는다.
+        GitHub의 2차 한도는 검색과 일반 API를 가리지 않으므로 둘 다 막는다. 남은 한도가 0이 아니면
+        2차 한도이고, 0이어도 `retry-after`가 함께 오면 그 시각까지는 2차 한도로 본다.
         """
         self._blocked[bucket] = until
-        if (
-            self.source == "github"
-            and response.headers.get("x-ratelimit-remaining") != "0"
-        ):
-            for name in GITHUB_BUCKETS:
-                self._blocked[name] = max(until, self._blocked.get(name, 0.0))
+        if self.source != "github":
+            return
+        headers = response.headers
+        if headers.get("x-ratelimit-remaining") == "0":
+            retry_at = _retry_after(headers.get("retry-after"), self._clock())
+            if retry_at is None:
+                return
+            until = min(until, retry_at)
+        for name in GITHUB_BUCKETS:
+            self._blocked[name] = max(until, self._blocked.get(name, 0.0))
 
     def _wait_min_interval(self) -> None:
         if self.min_interval <= 0 or self._last_request is None:
@@ -558,8 +582,8 @@ class SourceClient:
         if headers.get("x-ratelimit-remaining") == "0":
             until = _epoch(headers.get("x-ratelimit-reset"))
         else:
-            remaining, reset_sec = _parse_ratelimit(headers.get("ratelimit"))
-            if remaining == 0 and reset_sec is not None:
+            reset_sec = _exhausted_reset(headers.get("ratelimit"))
+            if reset_sec is not None:
                 until = now + reset_sec
         if until is None or until <= now:
             return
@@ -576,6 +600,9 @@ class SourceClient:
         - 403이면서 남은 한도 0 또는 `retry-after`가 있음(GitHub 1차 · 2차 한도)
         - GitHub의 403이면서 본문이 'rate limit'을 말함(헤더 없이 오는 2차 한도)
         - 503이면서 `retry-after`가 있음(점검 · 과부하)
+
+        응답 하나에 여러 제한이 함께 오면 가장 늦은 시각을 지킨다(§3.1). 남은 횟수가 있는 한도의
+        리셋 시각은 기다릴 이유가 아니므로 보지 않는다.
         """
         headers = response.headers
         status = response.status
@@ -594,13 +621,13 @@ class SourceClient:
         if not limited:
             return None
         now = self._clock()
-        resume = _retry_after(headers.get("retry-after"), now)
-        if resume is None and remaining_zero:
-            resume = _epoch(headers.get("x-ratelimit-reset"))
-        if resume is None:
-            _, reset_sec = _parse_ratelimit(headers.get("ratelimit"))
-            if reset_sec is not None:
-                resume = now + reset_sec
+        limits = [_retry_after(headers.get("retry-after"), now)]
+        if remaining_zero:
+            limits.append(_epoch(headers.get("x-ratelimit-reset")))
+        reset_sec = _exhausted_reset(headers.get("ratelimit"))
+        if reset_sec is not None:
+            limits.append(now + reset_sec)
+        resume = max((at for at in limits if at is not None), default=None)
         if resume is None or resume < now:
             # 알려 주지 않았거나 이미 지난 시각(시계 차이)이면 적어도 1분 쉰다.
             # `retry-after: 0`은 바로 다시 불러도 된다는 뜻이므로 여기에 들지 않는다.
@@ -654,4 +681,13 @@ def _parse_ratelimit(value: str | None) -> tuple[int | None, int | None]:
     return (
         int(remaining.group(1)) if remaining else None,
         int(reset.group(1)) if reset else None,
+    )
+
+
+def _exhausted_reset(value: str | None) -> int | None:
+    """`RateLimit` 헤더에서 남은 횟수가 0인 한도의 재개까지 초. 여러 개면 가장 늦은 것."""
+    parsed = [_parse_ratelimit(part) for part in (value or "").split(",")]
+    return max(
+        (reset for left, reset in parsed if left == 0 and reset is not None),
+        default=None,
     )

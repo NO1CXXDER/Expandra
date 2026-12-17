@@ -13,6 +13,7 @@ from datetime import timedelta
 from expandra.collect import (
     Candidate,
     Detail,
+    DetailInterrupted,
     DetailResult,
     Query,
     Release,
@@ -63,7 +64,8 @@ def open_client() -> SourceClient:
 def build_queries(terms: dict[str, list[str]]) -> list[Query]:
     """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다."""
     since = parse_utc(now_utc()) - timedelta(days=GITHUB_CREATED_DAYS)
-    common = f"fork:false archived:false created:>={since:%Y-%m-%d}"
+    # is:public: 토큰에 비공개 저장소 권한이 있어도 공개 저장소만 찾는다(기획서 §6.1).
+    common = f"is:public fork:false archived:false created:>={since:%Y-%m-%d}"
     queries = []
     for term in terms.get("github_topics", []):
         topic = safe_query(term)
@@ -114,10 +116,18 @@ def _parse_page(response: Response) -> list[Candidate]:
     return parse_items(SOURCE, rows, parse_repo)
 
 
+def is_public(repo: dict) -> bool:
+    """공개 저장소라고 확인되면 True. 공개 여부를 알 수 없으면 공개가 아닌 것으로 본다."""
+    return repo.get("private") is False and repo.get("visibility") in (None, "public")
+
+
 def parse_repo(repo: dict, captured_at: str) -> Candidate | None:
-    """저장소 정보 하나를 읽는다. 이름이 이상하거나 fork · 보관 저장소면 None(§5.1)."""
+    """저장소 정보 하나를 읽는다. 이름이 이상하거나, 공개가 아니거나, fork · 보관 저장소면
+    None(§5.1)."""
     full_name = repo.get("full_name")
     if not isinstance(full_name, str) or not _FULL_NAME.fullmatch(full_name):
+        return None
+    if not is_public(repo):
         return None
     fork, archived = bool(repo.get("fork")), bool(repo.get("archived"))
     if fork or archived:
@@ -174,11 +184,14 @@ def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
         doc_fixture=fixture_name("gh", full_name, ext="md"),
         bucket="core",
     )
-    return Detail(
-        document=document,
-        release=fetch_latest_release(client, full_name),
-        checked_at=now_utc(),
-    )
+    try:
+        release = fetch_latest_release(client, full_name)
+    except SourceError as exc:  # 한도 초과(RateLimited) 포함
+        if document is None:
+            raise
+        # README는 이미 받았으므로 남긴다. 릴리스를 못 봤으니 조회 시각은 비워 둔다(§3.1).
+        raise DetailInterrupted(Detail(None, document=document), exc) from None
+    return Detail(document=document, release=release, checked_at=now_utc())
 
 
 def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None:
