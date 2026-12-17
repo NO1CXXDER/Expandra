@@ -1,4 +1,4 @@
-"""PR #3 리뷰의 분야 중복과 단어 경계 사례를 고정한다."""
+"""분야 판정과 키워드 경계의 회귀 사례를 확인한다."""
 
 import pytest
 
@@ -37,22 +37,24 @@ def test_keyword_boundary_and_regular_plurals(text, term, expected):
             "General model",
             ["ko", "text-generation"],
             "text-generation",
-            set(),
+            {"llm"},
         ),
+        ("huggingface", "Qwen3-8B", ["en"], "text-generation", {"llm"}),
+        ("huggingface", "Tool calling", [], "text-generation", {"llm", "agents"}),
         ("huggingface", "LLMs", ["en"], "text-generation", {"llm"}),
         (
             "huggingface",
             "Model",
             ["quantization"],
             "text-generation",
-            {"local-inference"},
+            {"llm", "local-inference"},
         ),
         (
             "huggingface",
             "Assistant",
             ["coding-assistant"],
             "text-generation",
-            {"coding-assistant"},
+            {"llm", "coding-assistant"},
         ),
         ("huggingface", "Index", [], "sentence-similarity", set()),
         (
@@ -62,6 +64,11 @@ def test_keyword_boundary_and_regular_plurals(text, term, expected):
             "automatic-speech-recognition",
             {"speech-recognition"},
         ),
+        ("arxiv", "Planning with heuristics in chess", ["cs.AI"], None, set()),
+        ("arxiv", "AI agent route selection", ["cs.AI"], None, {"agents"}),
+        ("arxiv", "Planning under uncertainty", ["cs.MA"], None, {"agents"}),
+        ("arxiv", "Distributed work queues", ["cs.DC"], None, set()),
+        ("arxiv", "Model quantization", ["cs.DC"], None, {"local-inference"}),
         ("arxiv", "A benchmark", ["cs.CL"], None, set()),
         (
             "arxiv",
