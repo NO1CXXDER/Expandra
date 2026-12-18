@@ -175,7 +175,7 @@ def fetch_details(
     *,
     confirmed: Collection[str] = (),
 ) -> DetailResult:
-    """README와 최신 릴리스를 받는다. 없으면(404 · 401 · 403) None으로 남긴다.
+    """README와 최신 릴리스를 받는다. README나 릴리스가 없으면(404 · 401 · 403) None으로 남긴다.
 
     `confirmed`: 이번 실행의 검색에 나온 저장소. 공개이고 fork · 보관이 아님을 방금 확인했다.
     여기에 없는 저장소(지난 실행에서 미룬 것)는 저장소 정보를 먼저 조회해, 지금도 수집 대상일
@@ -197,6 +197,8 @@ def _fetch_detail(client: SourceClient, full_name: str, *, confirmed: bool) -> D
     if not confirmed and fetch_repo(client, full_name) is None:
         # 지워졌거나 수집 대상에서 빠졌다. README와 릴리스를 요청하지 않는다. 다시 묻지 않게
         # 조회는 마친 것으로 적고, 저장해 둔 원문은 그대로 둔다(None은 지우라는 뜻이 아니다).
+        # README가 404인 저장소를 조회를 마친 것으로 보는 것과 같은 규칙이다(§3.1).
+        log.info("%s: 수집 대상이 아닌 저장소의 상세 조회를 건너뜁니다.", SOURCE)
         return Detail(checked_at=now_utc())
     document = fetch_document(
         client,
