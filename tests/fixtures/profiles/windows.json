@@ -1,0 +1,13 @@
+{
+  "fields": [
+    "speech-recognition"
+  ],
+  "keywords": [],
+  "languages": [
+    "ko"
+  ],
+  "os": "windows",
+  "memory_gb": 32,
+  "accelerator": "none",
+  "allow_remote_api": 0
+}

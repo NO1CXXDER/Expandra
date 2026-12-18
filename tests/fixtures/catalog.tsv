@@ -1,0 +1,32 @@
+item_id	tech_id	source	title	tag	task	day1	day2	purpose
+1	1	github	ko-asr	speech-recognition		100 10	220 18	한국어 음성 인식 · 공식 모델 연결과 새 릴리스
+2	2	github	linux-only-asr	speech-recognition		600 60	800 81	Linux 전용 음성 인식 · CUDA 필수
+3	3	github	injected-asr	speech-recognition		200 14	230 17	음성 변환기 · 문서 내 악성 지시 차단
+4	4	github	cloud-asr	speech-recognition		300 20	390 21	클라우드 받아쓰기 · API 키 필수
+5	5	github	edge-asr	speech-recognition		500 40	500 42	기기 내 받아쓰기 · 16GB 경계와 Stars 정체
+6	6	huggingface	asr-c	en	automatic-speech-recognition	1000 31 600	1100 35 620	영어 음성 인식 · 120억 파라미터만으로 제외 금지
+7	7	huggingface	whisperlite-ko	ko	automatic-speech-recognition	1200 26 800	1500 28 1020	경량 한국어 받아쓰기 · 언어 일치
+8	8	huggingface	studio-asr-ko	ko	automatic-speech-recognition	3000 80 2200	3900 93 2850	스튜디오 음성 인식 · 최소 32GB
+9	9	huggingface	stream-asr-en	en	automatic-speech-recognition	4000 110 3000	5200 148 3900	영어 실시간 받아쓰기 · 높은 성장과 언어 불일치
+10	10	arxiv	Speech recognition under echo	cs.CL		v1	v2	잔향 제거 연구 · 버전 변경과 무알림
+11	11	github	meeting-minutes-toolkit	productivity		90 8	200 13	회의록 자동 정리 · 사용자 키워드만 일치
+12	12	github	lumen-llm	llm		980 88	975 90	언어 모델 평가 · Stars 감소
+13	13	github	orbit-planner	ai-agents		70 3	130 8	작업 계획 에이전트 · 같은 증가량 A
+14	14	github	anchor-rag	rag		250 30	310 38	근거 문서 검색 · 같은 증가량 B
+15	15	github	patch-scribe	coding-assistant		0 0	4 1	코드 리뷰 보조 · 관측값 0
+16	16	github	quant-pocket	gguf		410 41	450 45	로컬 양자화 · 적은 표본의 출처 전체 비교
+17	17	github	needle-index	vector-search		120 16	135 16	벡터 검색 · Forks 정체
+18	18	huggingface	melody-tts	ko	text-to-speech	6000 90 1600	6350 99 1750	한국어 음성 합성 · 음성 인식과 구별
+19	19	huggingface	aurora-paint	en	text-to-image	8100 75 2100	8050 80 1980	이미지 생성 · 누적 다운로드 하락
+20	20	huggingface	parcel-detector	en	object-detection	2500 42 1100	2900 42 1360	소포 탐지 · Likes 정체
+21	21	huggingface	slide-lens	ko	image-text-to-text	9200 144 3000	9900 148 3530	슬라이드 질의응답 · 승인 필요 및 카드 없음
+22	22	huggingface	river-embed	ko	feature-extraction	3100 57 2600	3100 56 2450	문장 임베딩 · 누적 정체와 Likes 감소
+23	23	arxiv	AI agent route selection	cs.AI		v1	v1	에이전트 경로 최적화 · 동일 버전 재관측
+24	24	arxiv	Model quantization for small devices	cs.LG		v1	v1	소형 장치 양자화 · 복수 분야
+25	25	arxiv	Object detection at night	cs.CV		v2	v2	야간 물체 탐지 · 최초 관측 버전 v2
+26	26	hackernews	AI agent for build failures			8 2	108 29	빌드 장애 분류 · 토론 급증
+27	27	hackernews	LLM memory profiling			150 41	155 44	언어 모델 메모리 분석 · 높은 기존 점수
+28	28	hackernews	RAG for machine learning notes			32 4	32 16	연구 노트 검색 · 댓글만 증가
+29	29	hackernews	LLM coding assistant for reviews			65 12	62 13	코드 검토 · 점수 감소
+30	30	hackernews	Diffusion for image generation			12 0	33 6	이미지 생성 · 첫 댓글
+31	1	huggingface	ko-asr-model	ko	automatic-speech-recognition	2000 40 1500	2800 52 1400	한국어 음성 인식 모델 · 누적 증가와 30일 수치 하락
