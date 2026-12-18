@@ -1,6 +1,7 @@
 """GitHub 수집기(A). 협업 문서 §3.1.
 
 - `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
+  질의는 Topic과 키워드를 번갈아 놓는다.
 - `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다. 이번 검색에서 공개로 확인하지
   못한 저장소는 저장소 정보부터 조회해 지금도 수집 대상인지 본다.
 - `refresh()`: 이미 저장한 저장소의 지표와 최신 릴리스를 다시 조회한다.
@@ -12,6 +13,7 @@ import logging
 import re
 from collections.abc import Collection
 from datetime import timedelta
+from itertools import chain, zip_longest
 
 from expandra.collect import (
     Candidate,
@@ -68,11 +70,16 @@ def open_client() -> SourceClient:
 
 
 def build_queries(terms: dict[str, list[str]]) -> list[Query]:
-    """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다."""
+    """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다.
+
+    Topic 질의와 키워드 질의를 하나씩 번갈아 놓는다(Topic이 먼저). 한쪽이 끝나면 남은 쪽을
+    잇는다. 한 실행에 질의를 5개만 쓰므로, `search_terms()`가 앞에 둔 용어(프로필의 Topic과
+    키워드)가 첫 실행부터 함께 검색되게 하기 위해서다.
+    """
     since = parse_utc(now_utc()) - timedelta(days=GITHUB_CREATED_DAYS)
     # is:public: 토큰에 비공개 저장소 권한이 있어도 공개 저장소만 찾는다(기획서 §6.1).
     common = f"is:public fork:false archived:false created:>={since:%Y-%m-%d}"
-    queries = []
+    topics, keywords = [], []
     for term in terms.get("github_topics", []):
         topic = safe_query(term)
         if topic is None:
@@ -80,15 +87,17 @@ def build_queries(terms: dict[str, list[str]]) -> list[Query]:
         if not _TOPIC.fullmatch(topic):
             log.warning("GitHub Topic으로 쓸 수 없는 용어를 건너뜁니다.")
             continue
-        queries.append(_query("topic", topic, f"topic:{topic} {common}"))
+        topics.append(_query("topic", topic, f"topic:{topic} {common}"))
     for term in terms.get("keywords", []):
         keyword = safe_query(term)
         if keyword is None:
             continue
-        queries.append(
+        keywords.append(
             _query("keyword", keyword, f'"{keyword}" in:name,description {common}')
         )
-    return queries
+    # 거절된 용어를 뺀 뒤에 번갈아 놓는다. 빈자리 때문에 순서가 밀리지 않는다.
+    pairs = chain.from_iterable(zip_longest(topics, keywords))
+    return [query for query in pairs if query is not None]
 
 
 def _query(kind: str, term: str, q: str) -> Query:

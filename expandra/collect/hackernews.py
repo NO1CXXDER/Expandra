@@ -10,7 +10,6 @@
 import logging
 import re
 from datetime import UTC, datetime
-from functools import lru_cache
 from urllib.parse import urlsplit
 
 from expandra.collect import (
@@ -30,6 +29,7 @@ from expandra.collect.http import (
 )
 from expandra.common.limits import HN_SCAN_MAX, MAX_ITEMS
 from expandra.common.timeutil import format_utc, now_utc
+from expandra.data.matching import matches_keyword
 
 log = logging.getLogger(__name__)
 
@@ -253,35 +253,5 @@ def is_related(item: Candidate, keywords: list[str]) -> bool:
     """제목에 키워드가 있거나 링크가 정해 둔 세 사이트면 True."""
     if any(_host(link) in RELATED_HOSTS for link in item.links):
         return True
-    title = _normalize(item.title)
-    return any(
-        pattern.search(title)
-        for pattern in map(_keyword_pattern, keywords)
-        if pattern is not None
-    )
-
-
-def _normalize(text: str) -> str:
-    """대소문자, 하이픈, 공백 차이를 없앤다(`multi-agent` = `Multi Agent`)."""
-    return " ".join(text.casefold().replace("-", " ").split())
-
-
-@lru_cache(maxsize=512)
-def _keyword_pattern(keyword: str) -> re.Pattern[str] | None:
-    """단어 단위로 찾는다. 마지막 단어는 복수형도 맞는다(`LLMs`는 `llm`, `storage`는 `rag` 아님).
-
-    B의 분야 판정(`data/matching.py`)과 같은 규칙이다. 그 파일이 main에 들어오면 하나로 합친다.
-    """
-    term = _normalize(keyword)
-    if not term:
-        return None
-    variants = [term]
-    last = term.split()[-1]
-    if last.isascii() and last.isalpha() and len(last) > 1:
-        if last.endswith("y") and last[-2] not in "aeiou":
-            variants.append(term[:-1] + "ies")
-        elif last.endswith(("ch", "sh", "ss", "x", "z")):
-            variants.append(term + "es")
-        elif not last.endswith("s"):
-            variants.append(term + "s")
-    return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, variants))})(?!\w)")
+    # 분야 판정(B)과 같은 규칙으로 비교한다(§4.4).
+    return any(matches_keyword(item.title, keyword) for keyword in keywords)

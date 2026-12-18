@@ -135,10 +135,30 @@ def test_scan_max_limits_calls():
         ("llm2", "llm", False),
         ("The LLM's memory", "llm", True),
         ("hello", "   ", False),
+        # B의 `matches_keyword()`와 같은 규칙(§4.4): 밑줄과 흔한 한국어 조사
+        ("awesome_llm list", "llm", True),
+        ("Multi_agent systems", "multi-agent", True),
+        ("LLM을 위한 도구", "llm", True),
+        ("LLM에서는 다르다", "llm", True),
+        ("LLM이라는 말", "llm", False),
     ],
 )
 def test_keywords_match_whole_words_and_plurals(title, keyword, expected):
     assert related(title, keywords=[keyword]) is expected
+
+
+def test_relevance_uses_the_shared_matcher(monkeypatch):
+    """분야 판정(B)과 HN 관련성(A)이 같은 함수를 쓴다. 규칙이 따로 놀지 않게 한다."""
+    seen = []
+
+    def spy(text, keyword):
+        seen.append((text, keyword))
+        return keyword == "rag"
+
+    monkeypatch.setattr(hn, "matches_keyword", spy)
+    assert related("Some title", keywords=["llm", "rag", "never asked"])
+    assert seen == [("Some title", "llm"), ("Some title", "rag")]
+    assert not hasattr(hn, "_keyword_pattern")
 
 
 @pytest.mark.parametrize(
