@@ -156,20 +156,221 @@ def test_source_that_first_succeeds_on_day2_is_silent(conn, monkeypatch, source)
     assert (KO_ASR in found) == (source != "github")
 
 
-def test_db_error_while_alerting_keeps_the_collection(conn, monkeypatch, capsys):
-    run_sync(conn)
-    before = conn.execute("SELECT count(*) FROM tech").fetchone()[0]
+# --- 알림을 적지 못한 실행은 성공으로 남기지 않는다(PR #10 리뷰) ---
+
+
+def block_alerts(conn, after=0):
+    """`alert`에 after건이 적힌 뒤부터 INSERT를 실패시킨다."""
     with conn:
         conn.execute(
-            "CREATE TRIGGER fail BEFORE INSERT ON alert "
-            "BEGIN SELECT RAISE(ABORT, 'disk'); END"
+            "CREATE TRIGGER block_alerts BEFORE INSERT ON alert "
+            f"WHEN (SELECT count(*) FROM alert) >= {int(after)} "
+            "BEGIN SELECT RAISE(ABORT, 'alert insert blocked'); END"
         )
+
+
+BLOCKED = "alerts: IntegrityError: alert insert blocked"
+
+
+def last_run(conn):
+    return conn.execute("SELECT * FROM sync_run ORDER BY id DESC").fetchone()
+
+
+def succeeded_at(conn, source):
+    row = conn.execute(
+        "SELECT last_success_at FROM source_state WHERE source = ?", (source,)
+    ).fetchone()
+    return row and row[0]
+
+
+def collected(conn):
+    """수집해 저장한 것: 표마다 행 수와 출처 상태."""
+    tables = (
+        "tech",
+        "tech_alias",
+        "item",
+        "item_version",
+        "metric_snapshot",
+        "document",
+    )
+    rows = {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables}
+    states = conn.execute(
+        "SELECT source, last_success_at, resume_at, query_offset, refresh_count "
+        "FROM source_state ORDER BY source"
+    )
+    return rows, [tuple(row) for row in states]
+
+
+def test_alert_failure_leaves_the_run_partial_and_the_data_saved(
+    conn, monkeypatch, tmp_path
+):
+    """알림만 못 적었으면 수집한 자료는 그대로 두고, 실행을 partial로 닫고 이유를 남긴다."""
+    (tmp_path / "control").mkdir()
+    control = connect(tmp_path / "control" / "expandra.db")
+    run_sync(control)
     day(monkeypatch, DAY2)
-    code, out = run_main(monkeypatch, capsys, "sync")
-    assert code == 2 and "DB 오류" in out
+    assert run_sync(control).status == "ok"
+    expected, ok_run = collected(control), last_run(control)
+    assert len(recorded(control)) > 3 and ok_run["errors"] == "{}"
+    control.close()
+
+    day(monkeypatch, DAY1)
+    run_sync(conn)
+    block_alerts(conn, after=2)  # 세 번째 알림에서 실패한다
+    day(monkeypatch, DAY2)
+    with pytest.raises(sqlite3.IntegrityError, match="alert insert blocked"):
+        run_sync(conn)
+    run = last_run(conn)
+    assert (run["status"], run["finished_at"]) == ("partial", DAY2)
+    assert json.loads(run["errors"]) == {"alerts": BLOCKED}
+    assert run["counts"] == ok_run["counts"]
+    assert collected(conn) == expected  # 수집한 자료는 알림이 적힌 실행과 같다
+    assert recorded(conn) == []  # 먼저 적은 두 건도 함께 되돌아갔다
+
+
+@pytest.mark.parametrize("command", [["sync"], ["watch", "--interval", "30m"]])
+def test_alert_failure_exits_2_and_is_on_record(
+    conn, monkeypatch, capsys, clock, command
+):
+    run_sync(conn)
+    before = conn.execute("SELECT count(*) FROM tech").fetchone()[0]
+    block_alerts(conn)
+    clock.now = parse_utc(DAY2).timestamp()
+    day(monkeypatch, DAY2)
+    code, out = run_main(monkeypatch, capsys, *command)
+    assert code == 2 and "DB 오류" in out and "Traceback" not in out
     assert conn.execute("SELECT count(*) FROM tech").fetchone()[0] > before
-    row = conn.execute("SELECT status FROM sync_run ORDER BY id DESC").fetchone()
-    assert row["status"] == "ok"
+    run = last_run(conn)
+    assert (run["status"], json.loads(run["errors"])) == (
+        "partial",
+        {"alerts": BLOCKED},
+    )
+
+
+def test_run_after_an_alert_failure_is_judged_on_its_own(conn, monkeypatch):
+    run_sync(conn)
+    block_alerts(conn)
+    day(monkeypatch, DAY2)
+    with pytest.raises(sqlite3.Error):
+        run_sync(conn)
+    failed_id = last_run(conn)["id"]
+    with conn:
+        conn.execute("DROP TRIGGER block_alerts")
+    day(monkeypatch, "2026-12-18T04:00:00Z")
+    report = run_sync(conn)
+    assert report.run_id == failed_id + 1
+    assert "alerts" not in json.loads(last_run(conn)["errors"])
+    old = conn.execute("SELECT * FROM sync_run WHERE id = ?", (failed_id,)).fetchone()
+    assert (old["status"], json.loads(old["errors"])) == (
+        "partial",
+        {"alerts": BLOCKED},
+    )
+
+
+def test_alert_failure_keeps_the_reasons_of_the_sources(conn, monkeypatch):
+    """출처가 모두 실패한 실행은 failed 그대로고, 출처의 이유에 알림의 이유를 더한다."""
+
+    def down(*args):
+        raise SourceError("down: HTTP 500")
+
+    def disk_full(*args):
+        raise sqlite3.OperationalError("disk full")
+
+    for collector in watch._COLLECTORS.values():
+        monkeypatch.setattr(collector, "search", down)
+    monkeypatch.setattr(watch, "record_alerts", disk_full)
+    with pytest.raises(sqlite3.OperationalError, match="disk full"):
+        run_sync(conn)
+    run = last_run(conn)
+    errors = json.loads(run["errors"])
+    assert run["status"] == "failed"
+    assert errors.pop("alerts") == "alerts: OperationalError: disk full"
+    assert set(errors) == set(watch._COLLECTORS)
+
+
+def test_first_error_is_raised_when_the_run_cannot_be_closed_either(conn, monkeypatch):
+    """DB에 아무것도 못 쓰면 실행은 '실행 중'으로 남고, 다음 실행이 failed로 정리한다."""
+    run_sync(conn)
+    day(monkeypatch, DAY2)
+
+    def fail(text):
+        def raiser(*args, **kwargs):
+            raise sqlite3.OperationalError(text)
+
+        return raiser
+
+    with monkeypatch.context() as patch:
+        patch.setattr(watch, "record_alerts", fail("disk full"))
+        patch.setattr(watch, "_finish", fail("readonly database"))
+        with pytest.raises(sqlite3.OperationalError, match="disk full"):
+            run_sync(conn)
+    stuck = last_run(conn)
+    assert stuck["status"] == "running" and new_names(conn)
+    day(monkeypatch, "2026-12-18T04:00:00Z")
+    run_sync(conn)
+    old = conn.execute("SELECT * FROM sync_run WHERE id = ?", (stuck["id"],)).fetchone()
+    assert old["status"] == "failed"
+
+
+def test_ctrl_c_with_failing_alerts_is_on_record(conn, monkeypatch):
+    """멈춘 실행에서 먼저 저장한 출처의 알림을 못 적어도 이유를 남기고, 멈추는 것이 먼저다."""
+
+    def stop(*args):
+        raise KeyboardInterrupt
+
+    run_sync(conn)
+    block_alerts(conn)
+    day(monkeypatch, DAY2)
+    monkeypatch.setattr(watch.arxiv, "search", stop)
+    with pytest.raises(KeyboardInterrupt):
+        run_sync(conn)
+    run = last_run(conn)
+    assert (run["status"], run["finished_at"]) == ("partial", DAY2)
+    assert json.loads(run["errors"])["alerts"] == BLOCKED
+    assert recorded(conn) == []
+    assert succeeded_at(conn, "github") == DAY2  # 먼저 저장한 출처는 남아 있다
+
+
+def test_db_error_while_collecting_is_raised_not_the_alert_error(conn, monkeypatch):
+    run_sync(conn)
+    block_alerts(conn)
+    day(monkeypatch, DAY2)
+    real = watch._save
+
+    def save(conn, source, *rest):
+        if source == "arxiv":
+            raise sqlite3.OperationalError("disk full")
+        return real(conn, source, *rest)
+
+    monkeypatch.setattr(watch, "_save", save)
+    with pytest.raises(sqlite3.OperationalError, match="disk full"):
+        run_sync(conn)
+    run = last_run(conn)
+    assert run["status"] == "partial"
+    assert json.loads(run["errors"])["alerts"] == BLOCKED
+    assert (succeeded_at(conn, "github"), succeeded_at(conn, "arxiv")) == (DAY2, DAY1)
+
+
+def test_ctrl_c_while_alerting_then_a_db_error(conn, monkeypatch):
+    """알림을 적다 멈춰 다시 적는데 이번에는 DB 오류가 나도, 실행은 닫고 멈춘다."""
+    run_sync(conn)
+    day(monkeypatch, DAY2)
+    calls = []
+
+    def once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(watch, "record_alerts", once)
+    with pytest.raises(KeyboardInterrupt):
+        run_sync(conn)
+    run = last_run(conn)
+    assert (run["status"], run["finished_at"]) == ("partial", DAY2)
+    assert json.loads(run["errors"]) == {
+        "alerts": "alerts: OperationalError: disk full"
+    }
 
 
 # --- §8.2 7번: run_cycle()과 watch ---
@@ -319,7 +520,7 @@ def test_ctrl_c_while_collecting(conn, monkeypatch, clock, command, code, messag
 @pytest.mark.parametrize(
     ("module", "name", "status"),
     [
-        (watch, "_finish", "partial"),
+        (watch, "_finish", "ok"),
         (watch, "_run_report", "ok"),
         (alerts, "filter_relevant", "ok"),
     ],

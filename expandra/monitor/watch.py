@@ -60,6 +60,10 @@ _DUE_SLACK = timedelta(seconds=5)
 # 오게 하기 위해서다.
 _DETAIL_ROUNDS = 2
 
+# 알림을 적지 못한 실행은 `sync_run.errors`의 이 키에 이유를 적는다. 나머지 키는 출처 이름이다.
+ALERTS_KEY = "alerts"
+_ALERT_ERROR_MAX = 200
+
 
 # --- 결과 --------------------------------------------------------------------
 
@@ -252,21 +256,47 @@ def _run(
             )
             if progress is not None:
                 progress(source, reports[-1])
-        status = _run_status(reports)
-        _finish(conn, run_id, status, reports)
     except BaseException:
         # Ctrl+C나 DB 오류. 이미 저장한 출처는 남아 있다.
         _finish_interrupted(conn, run_id, reports)
         raise
+    status = _run_status(reports)
+    try:
+        return _close(conn, run_id, status, reports)
+    except KeyboardInterrupt:
+        # 적던 알림은 되돌아갔다. 다음 실행에서는 새것이 아니므로 다시 적고 닫은 뒤 멈춘다.
+        with contextlib.suppress(sqlite3.Error):
+            _close(conn, run_id, status, reports)
+        raise
+
+
+def _close(
+    conn: sqlite3.Connection, run_id: int, status: str, reports: list[SourceReport]
+) -> RunReport:
+    """알림을 적고 실행을 닫는다. 알림까지 적은 뒤에야 실행의 상태를 확정한다.
+
+    알림을 적지 못하면(DB 오류) 그 실행의 알림은 하나도 남지 않는다. 수집한 자료는 이미 저장돼
+    있으므로 그대로 두고, 실행을 성공으로 남기지 않는다. "ok"였으면 "partial"로 닫고 이유를
+    `sync_run.errors`의 "alerts"에 적은 뒤, 오류를 그대로 던진다(§4.4). 실행을 닫는 것도
+    실패하면 '실행 중'으로 남고 다음 실행이 "failed"로 정리한다.
+    """
     try:
         report = _run_report(conn, run_id, status, reports)
         record_alerts(conn, report)
-    except KeyboardInterrupt:
-        # 적던 것은 되돌아갔다. 다음 실행에서는 새것이 아니므로 다시 적고 멈춘다.
-        with contextlib.suppress(sqlite3.Error):
-            record_alerts(conn, _run_report(conn, run_id, status, reports))
+    except sqlite3.Error as exc:
+        log.warning("알림을 적지 못했습니다: %s", type(exc).__name__)
+        closed = "failed" if status == "failed" else "partial"
+        with contextlib.suppress(sqlite3.Error):  # 알림의 오류를 알리는 것이 먼저다
+            _finish(conn, run_id, closed, reports, alert_error=_alert_error(exc))
         raise
+    _finish(conn, run_id, status, reports)
     return report
+
+
+def _alert_error(exc: sqlite3.Error) -> str:
+    """`sync_run.errors`의 "alerts"에 적는 글. SQLite의 오류 글에는 저장한 값이 들어가지 않는다."""
+    text = " ".join(str(exc).split())[:_ALERT_ERROR_MAX]
+    return ": ".join(part for part in ("alerts", type(exc).__name__, text) if part)
 
 
 def _run_report(
@@ -306,10 +336,16 @@ def _run_status(reports: list[SourceReport]) -> str:
 
 
 def _finish(
-    conn: sqlite3.Connection, run_id: int, status: str, reports: list[SourceReport]
+    conn: sqlite3.Connection,
+    run_id: int,
+    status: str,
+    reports: list[SourceReport],
+    alert_error: str | None = None,
 ) -> None:
     counts = {r.source: r.saved for r in reports if r.state in ("ok", "partial")}
     errors = {r.source: text for r in reports if (text := join_errors(r))}
+    if alert_error is not None:
+        errors[ALERTS_KEY] = alert_error  # 출처 이름이 아닌 키는 이것뿐이다
     with conn:
         conn.execute(
             "UPDATE sync_run SET finished_at = ?, status = ?, counts = ?, errors = ? "
@@ -324,11 +360,9 @@ def _finish_interrupted(
     """멈춘 실행을 기록한다. 먼저 저장한 출처의 알림도 적는다. 다음 실행에서는 새것이 아니다."""
     saved = any(report.stored for report in reports)
     status = "partial" if saved else "failed"
-    try:
-        _finish(conn, run_id, status, reports)
-        record_alerts(conn, _run_report(conn, run_id, status, reports))
-    except sqlite3.Error:
-        pass  # 원래 오류를 알리는 것이 먼저다. 남은 기록은 다음 실행이 정리한다.
+    # 원래 오류를 알리는 것이 먼저다. 알림을 못 적었으면 `_close()`가 이유를 남긴다.
+    with contextlib.suppress(sqlite3.Error):
+        _close(conn, run_id, status, reports)
 
 
 # --- 출처 하나 ------------------------------------------------------------------
