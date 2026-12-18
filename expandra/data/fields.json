@@ -13,8 +13,8 @@
       "name": {"ko": "AI 에이전트", "en": "AI agents"},
       "default": true,
       "github_topics": ["ai-agents", "llm-agents", "multi-agent-systems"],
-      "hf_tasks": ["text-generation"],
-      "arxiv_categories": ["cs.AI", "cs.MA"],
+      "hf_tasks": [],
+      "arxiv_categories": ["cs.MA"],
       "keywords": ["ai agent", "llm agent", "multi-agent", "tool calling"]
     },
     "rag": {
@@ -29,7 +29,7 @@
       "name": {"ko": "코딩 도우미", "en": "Coding assistants"},
       "default": false,
       "github_topics": ["coding-assistant", "code-generation", "code-completion"],
-      "hf_tasks": ["text-generation"],
+      "hf_tasks": [],
       "arxiv_categories": ["cs.SE", "cs.CL"],
       "keywords": ["coding assistant", "code generation", "code completion", "coding agent"]
     },
@@ -37,8 +37,8 @@
       "name": {"ko": "로컬 추론 · 경량화", "en": "Local inference and model compression"},
       "default": false,
       "github_topics": ["local-llm", "gguf", "quantization"],
-      "hf_tasks": ["text-generation"],
-      "arxiv_categories": ["cs.LG", "cs.DC"],
+      "hf_tasks": [],
+      "arxiv_categories": ["cs.LG"],
       "keywords": ["local inference", "on-device inference", "model quantization", "gguf", "llama.cpp"]
     },
     "speech-recognition": {

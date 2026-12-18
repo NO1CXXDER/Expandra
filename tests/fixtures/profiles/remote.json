@@ -1,0 +1,13 @@
+{
+  "fields": [
+    "speech-recognition"
+  ],
+  "keywords": [],
+  "languages": [
+    "ko"
+  ],
+  "os": "macos",
+  "memory_gb": 16,
+  "accelerator": "apple",
+  "allow_remote_api": 1
+}
