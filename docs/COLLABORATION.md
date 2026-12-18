@@ -123,7 +123,7 @@ tests/
   - GitHub: README(`/repos/{소유자}/{저장소}/readme`, 원문 형식)와 최신 릴리스(`/repos/{소유자}/{저장소}/releases/latest`)
   - Hugging Face: 모델 카드(`https://huggingface.co/<모델 id>/raw/main/README.md`)
   - 404 · 401 · 403은 실패가 아니라 "없음"으로 기록한다. README나 릴리스가 없는 저장소, 공개 제한 모델(모델 카드가 401)이 여기에 해당한다(12/16 실제 응답으로 확인).
-- **HN의 AI 관련성**: 제목에 `search_terms`의 키워드가 있거나, 링크가 github.com · huggingface.co · arxiv.org이면 관련 있는 것으로 본다. 키워드는 `matches_keyword()`(§4.4)로 비교한다. `data/matching.py`가 main에 들어오기 전까지는 HN 수집기 안에 둔 같은 규칙의 옛 판(밑줄과 한국어 조사를 보지 않음)을 쓴다.
+- **HN의 AI 관련성**: 제목에 `search_terms`의 키워드가 있거나, 링크가 github.com · huggingface.co · arxiv.org이면 관련 있는 것으로 본다. 키워드는 `matches_keyword()`(§4.4)로 비교한다. 분야 판정과 같은 규칙이다.
 
 **자료 통합과 버전** (기획서 §7)
 
