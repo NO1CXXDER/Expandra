@@ -278,7 +278,7 @@ def test_alert_failure_keeps_the_reasons_of_the_sources(conn, monkeypatch):
 
     for collector in watch._COLLECTORS.values():
         monkeypatch.setattr(collector, "search", down)
-    monkeypatch.setattr(watch, "record_alerts", disk_full)
+    monkeypatch.setattr(watch, "save_alerts", disk_full)
     with pytest.raises(sqlite3.OperationalError, match="disk full"):
         run_sync(conn)
     run = last_run(conn)
@@ -300,7 +300,7 @@ def test_first_error_is_raised_when_the_run_cannot_be_closed_either(conn, monkey
         return raiser
 
     with monkeypatch.context() as patch:
-        patch.setattr(watch, "record_alerts", fail("disk full"))
+        patch.setattr(watch, "save_alerts", fail("disk full"))
         patch.setattr(watch, "_finish", fail("readonly database"))
         with pytest.raises(sqlite3.OperationalError, match="disk full"):
             run_sync(conn)
@@ -310,6 +310,62 @@ def test_first_error_is_raised_when_the_run_cannot_be_closed_either(conn, monkey
     run_sync(conn)
     old = conn.execute("SELECT * FROM sync_run WHERE id = ?", (stuck["id"],)).fetchone()
     assert old["status"] == "failed"
+
+
+def test_error_while_reading_alerts_back_is_not_recorded_as_lost_alerts(
+    conn, monkeypatch, capsys
+):
+    """알림은 적혔다. 화면에 보이려고 읽다가 난 오류는 실행 기록에 '알림 실패'로 남기지 않는다."""
+
+    def unreadable(*args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    run_sync(conn)
+    day(monkeypatch, DAY2)
+    monkeypatch.setattr(collect_cmds, "load_alerts", unreadable)
+    code, out = run_main(monkeypatch, capsys, "sync")
+    assert code == 2 and "disk I/O error" in out
+    run = last_run(conn)
+    assert (run["status"], run["errors"]) == ("ok", "{}")
+    assert recorded(conn)[0] == KO_ASR
+
+
+def test_db_error_while_listing_what_is_new_counts_as_an_alert_failure(
+    conn, monkeypatch
+):
+    def broken(*args):
+        raise sqlite3.OperationalError("database disk image is malformed")
+
+    run_sync(conn)
+    day(monkeypatch, DAY2)
+    monkeypatch.setattr(watch, "_run_report", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        run_sync(conn)
+    run = last_run(conn)
+    assert run["status"] == "partial" and "alerts" in json.loads(run["errors"])
+    assert recorded(conn) == []
+
+
+def test_odd_error_while_closing_a_stopped_run_does_not_hide_the_first(
+    conn, monkeypatch
+):
+    """수집 중 DB 오류로 멈춘 실행을 닫다가 다른 오류가 나도, 처음 오류를 던진다."""
+    run_sync(conn)
+    day(monkeypatch, DAY2)
+    real = watch._save
+
+    def save(conn, source, *rest):
+        if source == "arxiv":
+            raise sqlite3.OperationalError("disk full")
+        return real(conn, source, *rest)
+
+    def odd(*args):
+        raise ValueError("odd")
+
+    monkeypatch.setattr(watch, "_save", save)
+    monkeypatch.setattr(watch, "save_alerts", odd)
+    with pytest.raises(sqlite3.OperationalError, match="disk full"):
+        run_sync(conn)
 
 
 def test_ctrl_c_with_failing_alerts_is_on_record(conn, monkeypatch):
@@ -363,7 +419,7 @@ def test_ctrl_c_while_alerting_then_a_db_error(conn, monkeypatch):
             raise KeyboardInterrupt
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr(watch, "record_alerts", once)
+    monkeypatch.setattr(watch, "save_alerts", once)
     with pytest.raises(KeyboardInterrupt):
         run_sync(conn)
     run = last_run(conn)

@@ -43,11 +43,17 @@ class Alert:
 
 
 def record_alerts(conn: sqlite3.Connection, report: "RunReport") -> list[Alert]:
-    """실행 하나의 알림을 적고, 화면에 보일 알림을 돌려준다.
+    """실행 하나의 알림을 적고, 화면에 보일 알림을 돌려준다."""
+    save_alerts(conn, report)
+    return load_alerts(conn, report.run_id)
+
+
+def save_alerts(conn: sqlite3.Connection, report: "RunReport") -> None:
+    """실행 하나의 알림을 한 트랜잭션으로 적는다. 이미 적힌 알림은 다시 적지 않는다.
 
     수집한 자료를 모두 저장한 뒤 트랜잭션 밖에서 부른다. DB 오류(`sqlite3.Error`)는 그대로 던진다
     (`run_cycle()`의 약속, §4.4). 그때 이 실행의 알림은 하나도 적히지 않고, 다음 실행에서는 이미 본
-    것이므로 다시 나오지 않는다.
+    것이므로 다시 나오지 않는다. 부른 쪽(`watch._close()`)이 실행 기록에 이유를 남긴다.
     """
     wanted: list[tuple[int, str, str | None]] = [
         *((tech_id, NEW_VERSION, tag) for tech_id, tag in report.new_versions),
@@ -71,7 +77,6 @@ def record_alerts(conn: sqlite3.Connection, report: "RunReport") -> list[Alert]:
                     created_at,
                 ),
             )
-    return load_alerts(conn, report.run_id)
 
 
 def load_alerts(conn: sqlite3.Connection, run_id: int) -> list[Alert]:

@@ -36,7 +36,7 @@ from expandra.collect import (
 from expandra.collect.http import SourceClient, SourceError
 from expandra.common.limits import SOURCES
 from expandra.common.timeutil import now_utc, parse_utc
-from expandra.monitor.alerts import record_alerts
+from expandra.monitor.alerts import save_alerts
 from expandra.monitor.refresh import RefreshReport, refresh_source
 from expandra.recommend.profile import search_terms
 from expandra.refine.merge import SaveResult, current_tech_id, save_items
@@ -256,11 +256,11 @@ def _run(
             )
             if progress is not None:
                 progress(source, reports[-1])
+        status = _run_status(reports)
     except BaseException:
         # Ctrl+C나 DB 오류. 이미 저장한 출처는 남아 있다.
         _finish_interrupted(conn, run_id, reports)
         raise
-    status = _run_status(reports)
     try:
         return _close(conn, run_id, status, reports)
     except KeyboardInterrupt:
@@ -282,7 +282,9 @@ def _close(
     """
     try:
         report = _run_report(conn, run_id, status, reports)
-        record_alerts(conn, report)
+        save_alerts(
+            conn, report
+        )  # 적는 것만 한다. 읽기 오류를 '알림을 못 적었다'로 남기지 않는다
     except sqlite3.Error as exc:
         log.warning("알림을 적지 못했습니다: %s", type(exc).__name__)
         closed = "failed" if status == "failed" else "partial"
@@ -294,7 +296,7 @@ def _close(
 
 
 def _alert_error(exc: sqlite3.Error) -> str:
-    """`sync_run.errors`의 "alerts"에 적는 글. SQLite의 오류 글에는 저장한 값이 들어가지 않는다."""
+    """`sync_run.errors`의 "alerts"에 적는 글. SQLite가 만든 오류 글(표 · 열 · 제약 이름)만 적는다."""
     text = " ".join(str(exc).split())[:_ALERT_ERROR_MAX]
     return ": ".join(part for part in ("alerts", type(exc).__name__, text) if part)
 
@@ -360,9 +362,12 @@ def _finish_interrupted(
     """멈춘 실행을 기록한다. 먼저 저장한 출처의 알림도 적는다. 다음 실행에서는 새것이 아니다."""
     saved = any(report.stored for report in reports)
     status = "partial" if saved else "failed"
-    # 원래 오류를 알리는 것이 먼저다. 알림을 못 적었으면 `_close()`가 이유를 남긴다.
-    with contextlib.suppress(sqlite3.Error):
+    # 원래 오류를 알리는 것이 먼저다. 알림을 못 적었으면 `_close()`가 이유를 남긴다. 여기서 난
+    # 다른 오류가 원래 오류를 가리지 않게 모두 삼킨다. 닫지 못한 실행은 다음 실행이 정리한다.
+    try:
         _close(conn, run_id, status, reports)
+    except Exception as exc:
+        log.warning("멈춘 실행을 닫지 못했습니다: %s", type(exc).__name__)
 
 
 # --- 출처 하나 ------------------------------------------------------------------
