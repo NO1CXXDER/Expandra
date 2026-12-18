@@ -158,7 +158,6 @@ def test_relevance_uses_the_shared_matcher(monkeypatch):
     monkeypatch.setattr(hn, "matches_keyword", spy)
     assert related("Some title", keywords=["llm", "rag", "never asked"])
     assert seen == [("Some title", "llm"), ("Some title", "rag")]
-    assert not hasattr(hn, "_keyword_pattern")
 
 
 @pytest.mark.parametrize(

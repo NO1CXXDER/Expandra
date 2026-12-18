@@ -162,7 +162,7 @@ def test_rejected_terms_leave_no_gap_in_the_alternation():
     assert query_names(found) == ["topic:a", '"x"', "topic:b", '"y"']
 
 
-def test_first_run_asks_for_what_the_user_chose(monkeypatch):
+def test_first_run_asks_for_what_the_user_chose():
     """§4.4의 순서(프로필 분야 → 사용자 키워드 → 기본 수집 분야 → ai_keywords)로 받은 용어면,
     첫 실행의 질의 5개 가운데 4개가 프로필의 Topic과 키워드다."""
     found = {
