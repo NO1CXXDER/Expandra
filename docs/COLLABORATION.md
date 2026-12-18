@@ -2,9 +2,9 @@
 
 | 항목 | 내용 |
 |---|---|
-| 버전 | 0.8 |
+| 버전 | 0.9 |
 | 작성일 | 2026-12-16 |
-| 수정일 | 2026-12-17 (0.8: PR #2 리뷰에서 합의한 공유 약속 보완. §3.1, §3.2, §4.1, §4.4, §4.6) |
+| 수정일 | 2026-12-18 (0.9: 수집 쪽 구현과 PR #5 · #6 리뷰에서 정한 것 반영. §2.1, §3.1, §4.1, §4.4, §4.6, §4.8) |
 | 기준 문서 | 저장소 루트의 `PROJECT_PROPOSAL.md`(기획서, 12/16 검토안)와 이 문서, 두 개뿐이다 |
 | 두 문서의 역할 | 기획서는 **무엇을** 만들지(기능, 명령, 출처, 원칙)를 정한다. 이 문서는 **어떻게** 만들고 나눌지(해석, 공유 약속, 보안, 협업 규칙)를 정한다 |
 | 충돌할 때 | 기획서가 우선한다. 이 문서를 기획서에 맞게 고친다 |
@@ -58,18 +58,19 @@ expandra/
 │   ├── collect_cmds.py  A  sync, watch
 │   └── user_cmds.py     B  init, trends, show
 ├── common/              A  timeutil.py(UTC 시각), text.py(화면 출력 정리), limits.py(고정값, §4.3)
-├── collect/             A  http.py(한도 · 재시도 · 안전한 검색어 · 오프라인 모드), github.py, huggingface.py, arxiv.py, hackernews.py
+├── collect/             A  __init__.py(결과 형식 · 질의 순환 · 상세 조회), http.py(한도 · 재시도 · 안전한 검색어 · 오프라인 모드), github.py, huggingface.py, arxiv.py, hackernews.py
 ├── refine/              A  clean.py(정제), merge.py(링크 정규화 · 자료 통합), version.py(버전 변경)
 ├── store/               A  schema.sql, db.py(연결), settings.py(설정), lock.py(sync.lock)
-├── monitor/             A  watch.py(주기 실행), alert.py(알림)
+├── monitor/             A  watch.py(수집 실행: run_sync · run_cycle), refresh.py(지표 순환 갱신), alerts.py(알림), loop.py(watch 반복), screen.py(화면에 보일 글)
 ├── trend/               B  change.py(24시간 변화량), growth.py(같은 출처 · 분야 비교)
 ├── recommend/           B  profile.py(프로필 · 검색 용어), requirements.py(필수 조건), rank.py(우선순위), relevance.py(관련성)
 ├── guide/               B  extract.py(설치 안내 인용)
 ├── llm/                 B  server.py(llama-server 켜기 · 끄기), client.py(요청), sanitize.py(입력 정리), prompt.py, verify.py(출력 검증)
 ├── i18n/                B  __init__.py(문자열 함수), ko/ · en/ 아래 collect.json(A가 고침), ui.json(B)
-└── data/                B  fields.py(분야 사전 읽기), fields.json(분야 사전), models.json(모델 · llama-server 출처와 해시)
+└── data/                B  fields.py(분야 사전 읽기), matching.py(키워드 비교 · 분야 판정), fields.json(분야 사전), models.json(모델 · llama-server 출처와 해시)
 tests/
 ├── seed.py              B  스키마만으로 개발용 DB를 채우는 스크립트(§4.8)
+├── make_api_fixtures.py A  API 저장본을 만드는 스크립트(§4.8)
 ├── fixtures/api/        A  네 출처 응답 저장본(§4.8)
 ├── fixtures/docs/       B  README · 모델 카드 표본(악성 지시 표본 포함, §4.8)
 └── fixtures/profiles/   B  가상 사용자 프로필
@@ -112,7 +113,7 @@ tests/
 
 - **검색 용어**: `search_terms(conn)`(§4.4, B)이 돌려준 용어만 쓴다. 기본 AI 키워드(`ai_keywords`), 기본 수집 분야(`default: true`), 프로필 분야의 용어, 사용자가 더한 키워드를 합친 것이다. 모든 용어는 `safe_query()`(§5.1)를 통과해야 보낸다.
 - **검색 질의**
-  - GitHub: 용어마다 질의 하나다. Topic은 `topic:<용어>`, 키워드는 `"<용어>" in:name,description`으로 쓴다. 모든 질의에 `fork:false archived:false created:>=<90일 전 날짜>`를 붙이고 Stars 내림차순으로 받는다.
+  - GitHub: 용어마다 질의 하나다. Topic은 `topic:<용어>`, 키워드는 `"<용어>" in:name,description`으로 쓴다. 모든 질의에 `is:public fork:false archived:false created:>=<90일 전 날짜>`를 붙이고 Stars 내림차순으로 받는다. 응답에서도 `private` · `visibility`를 확인해, 공개로 확인된 저장소만 남긴다(기획서 §6.1). 토큰에 비공개 저장소 권한이 있어도 같다.
   - Hugging Face: 신규(`sort=createdAt`), 인기(`sort=likes`), 그리고 `hf_tasks`의 작업마다(`pipeline_tag=<작업>&sort=likes`) 질의 하나다. 모두 내림차순이다.
   - 한 실행에서 출처마다 질의는 최대 5개다. 질의 목록을 순서대로 돌아가며 쓰고, 다음 실행은 이어서 쓴다(`source_state.query_offset`). GitHub 검색 한도(인증 없이 분당 10회) 안에 들기 위해서다.
   - 1회 최대는 여러 질의를 합산해 적용한다(기획서 §6.1). 질의마다 `ceil(1회 최대 ÷ 질의 수)`개씩 받고, 질의 순서대로 번갈아 담으며 중복을 빼고, 1회 최대에서 자른다.
@@ -121,7 +122,7 @@ tests/
   - GitHub: README(`/repos/{소유자}/{저장소}/readme`, 원문 형식)와 최신 릴리스(`/repos/{소유자}/{저장소}/releases/latest`)
   - Hugging Face: 모델 카드(`https://huggingface.co/<모델 id>/raw/main/README.md`)
   - 404 · 401 · 403은 실패가 아니라 "없음"으로 기록한다. README나 릴리스가 없는 저장소, 공개 제한 모델(모델 카드가 401)이 여기에 해당한다(12/16 실제 응답으로 확인).
-- **HN의 AI 관련성**: 제목에 `search_terms`의 키워드가 있거나, 링크가 github.com · huggingface.co · arxiv.org이면 관련 있는 것으로 본다.
+- **HN의 AI 관련성**: 제목에 `search_terms`의 키워드가 있거나, 링크가 github.com · huggingface.co · arxiv.org이면 관련 있는 것으로 본다. 키워드는 `matches_keyword()`(§4.4)로 비교한다. `data/matching.py`가 main에 들어오기 전까지는 HN 수집기 안에 둔 같은 규칙의 옛 판(밑줄과 한국어 조사를 보지 않음)을 쓴다.
 
 **자료 통합과 버전** (기획서 §7)
 
@@ -150,6 +151,10 @@ tests/
   - 출처마다 시간당 최대 10건이다. 이번 시(UTC, `YYYY-MM-DDTHH`)와 그 시에 갱신한 건수를 `source_state.refresh_hour` · `refresh_count`에 적어 지킨다.
   - 관심 항목은 `filter_relevant`(§4.4)가 돌려준 기술에 묶인 항목이다. 마지막 관측이 오래된 것부터 갱신한다.
   - GitHub 항목은 저장소 정보(`/repos/{소유자}/{저장소}`)와 함께 최신 릴리스도 다시 조회한다. 버전 변경 알림은 여기서 생긴다.
+  - 이번 실행의 검색에 다시 나온 GitHub 저장소는 지표를 방금 받았으므로 다시 묻지 않는다. 릴리스를 이번 실행 전에 확인한 적이 있으면 릴리스만 확인하고, 이번 실행에서 확인했거나 아직 못 했으면 갱신하지 않는다(상세 조회가 맡는다). Hugging Face · HN 항목은 검색에 다시 나오면 갱신하지 않는다.
+  - 더는 수집할 수 없는 항목(지워짐, 비공개로 바뀜, 보관됨, 숨겨진 HN 글)은 릴리스를 포함해 더 읽지 않고 새로 저장하지 않는다. 이미 저장한 자료는 그대로 둔다. 조회는 했으므로 시간당 건수에는 센다.
+  - 탐색 주기가 되지 않아 검색을 건너뛴 출처도 갱신은 한다. 한도 재개 시각 전인 출처, 검색이 실패한(`failed`) 출처, 검색이나 상세 조회가 한도에 걸려 멈춘 출처는 갱신하지 않는다. 일부 질의만 실패한 검색(`partial`)은 갱신한다.
+  - 갱신이 한도에 걸리거나 실패해도 검색 결과를 실패로 바꾸지 않는다. 이유를 `sync_run.errors`에 적고 실행 상태를 `partial`로 한다.
   - arXiv는 인기 지표가 없으므로 갱신하지 않는다.
 - `metric_snapshot`에는 관측에 성공한 값만 쓴다. 실패한 출처의 이전 값을 새 관측으로 다시 쓰지 않는다.
 - 같은 항목 · 같은 시각의 관측이 두 번 들어오면 나중 값으로 덮어쓴다.
@@ -164,21 +169,30 @@ tests/
   - 재개까지 60초 이하면 그 자리에서 기다렸다가 계속한다.
   - 더 길면 그 출처의 남은 조회를 멈추고, 재개 시각을 `source_state.resume_at`에 적는다. 다른 출처는 계속한다. 한 번의 `sync`가 GitHub 재개(최대 1시간)를 기다리며 멈춰 있지 않게 하기 위해서다.
   - `sync`와 `watch`는 그 시각 전까지 그 출처를 건너뛰고, 화면에 재개 시각을 보인다.
+  - 응답 하나에 여러 제한이 함께 오면(예: `retry-after`와 남은 한도 0) 가장 늦은 재개 시각을 지킨다. 남은 횟수가 있는 한도의 리셋 시각은 기다릴 이유가 아니므로 보지 않는다.
+  - 조회가 모두 성공했어도 마지막 응답에서 한도를 다 썼으면 재개 시각을 `source_state.resume_at`에 적는다. 검색 결과는 성공으로 남는다. 같은 실행에서 갱신할 항목이 있으면 갱신이 재개 시각 전이라 미뤄지므로 실행 상태는 `partial`이고, 갱신할 항목이 없으면 `ok`다.
 - **미룬 조회**: 이미 받은 것은 저장하고, 실행 상태를 `partial`로 한다.
   - 상세 조회를 아직 못 한 항목은 `item.detail_checked_at`이 비어 있다. 다음 실행에서 이것부터 조회한다.
+  - README는 받았지만 릴리스 조회가 한도에 걸리거나 실패한 저장소는, 받은 원문을 저장하고 `detail_checked_at`은 비워 둔다. 다음 실행에서 그 저장소부터 다시 조회한다.
   - 새 릴리스 알림은 이번 실행 전에 릴리스를 조회한 적이 있는(`detail_checked_at`이 이미 채워진) 저장소에서만 낸다. 처음 받은 릴리스를 '새 버전'으로 알리지 않기 위해서다.
 - **재시도**: 연결 오류와 5xx 오류는 1초, 2초, 4초 간격으로 최대 3번 다시 시도한다.
 - **arXiv**: 연결 하나로, 요청 사이를 3초 이상 띄운다.
 - **출처 장애**: 한 출처가 실패해도 나머지는 계속한다. 화면에는 실패한 출처의 마지막 성공 시각과 기존 자료를 보인다.
+  - GitHub · Hugging Face의 검색에서 질의 하나가 재시도 뒤에도 실패하면(5xx, 연결 오류, 읽을 수 없는 응답) 그 출처의 검색을 거기서 멈춘다. 그때까지 받은 것은 저장하고, 다음 실행은 실패한 질의의 다음부터 한다. 같은 질의에서 매번 막히지 않게 하기 위해서다. 이때 그 출처의 상태는 `partial`이고 이유를 `sync_run.errors`에 적는다.
+  - 400 · 404 · 422는 그 질의 하나만 건너뛰고 다음 질의로 간다(잘못된 용어, 없는 저장본). 이때도 `partial`이다.
+  - HN은 글 하나가 실패해도 이어 가고, 연달아 3번이나 모두 합쳐 10번 실패하면 멈춘다.
+  - 성공한 질의가 하나도 없고 한도에 걸린 것도 아니면(질의를 모두 건너뛰었거나 첫 질의가 재시도 뒤에도 실패) 그 출처는 실패다. 자료는 쓰지 않고 `query_offset`만 옮긴다.
+  - 한도 신호가 없는 401 · 403과 그 밖의 오류 상태는 질의가 아니라 출처 전체의 실패다. 이때는 `query_offset`도 옮기지 않는다. 한도 신호가 있는 403 · 429는 위의 한도 규칙을 따른다.
 - **GitHub 토큰**: 선택이며, 환경 변수 `EXPANDRA_GITHUB_TOKEN`으로만 받는다. 토큰이 없으면 상세 조회와 갱신이 일반 API 한도(시간당 60회)에 걸리므로, 일부는 다음 실행으로 넘어간다.
 
 **`sync`, `watch`, 알림** (기획서 §4, §6.1, §7)
 
 - `sync`: 네 출처에서 새 후보를 한 번 찾고, 지표를 순환 갱신하고, 알림을 낸다. 출처별 결과는 `sync_run`에 기록한다.
+  - 일부 출처만 실패하면 종료 코드 0이고, 부른 출처가 모두 실패하면 2다(§4.6). 한도나 날짜 때문에 부르지 않은 출처는 성공으로 치지 않는다. 실패한 출처 없이 모두 건너뛰기만 했으면 0이다.
 - `watch`: `init`에서 저장한 공통 탐색 주기마다 `run_cycle()`(§4.4)을 호출한다. 주기가 설정되지 않았으면 `expandra init`을 안내한다.
   - `watch --interval 30m`은 이번 실행에만 30분 주기를 사용하며 저장값을 바꾸지 않는다. arXiv는 같은 UTC 날짜의 결과를 재사용한다.
   - `--interval` 값은 `init`과 같은 형식으로 검사한다. 잘못된 값은 사용법을 표시하고 거절한다.
-  - Ctrl+C로 끝낸다.
+  - Ctrl+C로 끝낸다. 정상 종료이므로 종료 코드는 0이다. 수집 도중이었으면 이미 저장한 출처의 자료와 알림은 남는다.
 - **동시 실행 막기**(`store/lock.py`): 수집은 DB 파일 옆 `sync.lock.guard`를 잠그고 한다. `sync.lock`에는 PID와 시작 시각을 적는다.
   - 이미 잠겨 있으면 `sync`는 "다른 수집이 실행 중"을 보이고 종료 코드 1로 끝나고, `watch`는 그 주기를 건너뛴다.
   - 잠금 자체는 DB 파일 옆 `sync.lock.guard`에 건 OS 파일 잠금이고(Windows `msvcrt`, macOS · Linux `fcntl`), 수집이 끝날 때까지 쥔다. OS 잠금은 프로세스가 끝나면 풀리므로, 죽은 프로세스의 잠금이 남지 않고 PID가 살아 있는지 확인해 지울 필요가 없다. 오래된 잠금을 지우다가 다른 쪽이 방금 잡은 잠금까지 지우는 경합도 생기지 않는다.
@@ -343,7 +357,7 @@ tests/
 3. **빈 구현**: 부트스트랩의 빈 함수는 상대가 시험할 수 있는 값을 돌려준다. `filter_relevant`는 받은 목록을 그대로, `search_terms`는 `ai_keywords`와 기본 수집 분야의 용어를 돌려준다.
 4. **트랜잭션**
    - 네트워크 요청이나 LLM 호출이 진행되는 동안에는 트랜잭션을 열어 두지 않는다. 다 받은 뒤 `with conn:` 블록 하나로 짧게 쓴다.
-   - `sync`는 출처 하나를 다 받으면 그 출처분을 한 트랜잭션으로 저장한다. 실패한 출처는 아무것도 쓰지 않는다.
+   - `sync`는 출처 하나를 다 받으면 그 출처분을 한 트랜잭션으로 저장한다. 실패한 출처는 수집한 자료를 쓰지 않는다. 다음 질의 위치(`query_offset`)와 서버가 알려 준 재개 시각(`resume_at`)만 적는다(§3.1).
    - `trends`와 `show`는 요약 저장 말고는 쓰지 않는다. WAL 모드라서 `sync` 도중에도 읽힌다.
    - 수집이 동시에 두 개 돌지 않도록 DB 파일 옆 `sync.lock.guard`에 OS 잠금을 건다. `sync.lock`은 안내 파일이다(동작은 §3.1).
 5. **시간**: DB에는 UTC ISO 8601 문자열(`YYYY-MM-DDTHH:MM:SSZ`)로 저장한다. 출처마다 형식이 달라도(HN은 숫자 타임스탬프) 저장할 때 바꾼다. 화면에서만 현지 시각으로 보인다.
@@ -567,6 +581,15 @@ def run_cycle(conn, interval_min: int | None = None) -> int | None: ...
 # expandra/data/fields.py — B (A가 HN 관련성에 쓴다)
 def load_fields() -> dict: ...                 # data/fields.json. 읽기 실패 시 {"ai_keywords": [], "fields": {}}
 
+# expandra/data/matching.py — B (A가 HN 관련성에, B가 분야 배정과 관심사 매칭에 쓴다)
+def matches_keyword(text: str, keyword: str) -> bool: ...
+    # 단어 단위로 비교한다. 대소문자, 하이픈 · 밑줄 · 공백 차이는 무시한다.
+    # 마지막 단어의 규칙 복수형(LLMs)과, 정해 둔 흔한 한국어 조사(을 · 를 · 은 · 는 · 에서 · 으로 등)가 붙은 말("LLM을")도 맞는다.
+    # 다른 단어의 일부(storage의 rag)는 맞지 않는다.
+def match_fields(catalog: dict, source: str, *, title: str, tags=(), pipeline_tag: str | None = None) -> set[str]: ...
+    # catalog는 load_fields()의 결과다. 제목 · 태그의 키워드와, 한 분야에만 있는 출처별 분류로 분야를 정한다.
+    # 여러 분야에 겹치는 작업이나 분류만으로는 정하지 않는다.
+
 # expandra/recommend/profile.py — B (A의 수집기가 부른다)
 def search_terms(conn) -> dict[str, list[str]]: ...
     # 키: "github_topics", "hf_tasks", "keywords". 소문자, 중복 제거, 이 순서로 정렬:
@@ -645,7 +668,7 @@ def register(app: typer.Typer) -> None: ...    # cli/__init__.py가 언어를 �
   3. 표준 출력 · 오류를 UTF-8로 설정
   4. 두 `register` 호출 뒤 실행
 - 기능 코드는 `cli/__init__.py`에 넣지 않는다.
-- **종료 코드**: 성공 0(인자 없이 `expandra`만 실행하면 도움말을 보이고 0), 사용자가 고칠 수 있는 문제(없는 ID, 프로필 없음, 다른 수집 실행 중) 1, 그 밖의 오류(DB 오류, 사용법 오류 포함) 2.
+- **종료 코드**: 성공 0(인자 없이 `expandra`만 실행하면 도움말을 보이고 0), 사용자가 고칠 수 있는 문제(없는 ID, 프로필 없음, 탐색 주기 없음, 다른 수집 실행 중) 1, 그 밖의 오류(DB 오류, 사용법 오류, 부른 출처가 모두 실패한 `sync` 포함) 2. 수집 도중인 `sync`를 Ctrl+C로 멈추면 130이다(셸의 관례). `watch`는 Ctrl+C가 정상 종료라서 0이다.
 - **문자열 파일**: `i18n/ko/collect.json` · `i18n/en/collect.json`은 A가, `ui.json`은 B가 고친다. 영역별로 파일을 나눠, 두 사람이 같은 JSON 파일 끝에 키를 붙이다 생기는 충돌을 막는다.
   - 형식: 중첩 없는 JSON 객체 하나다. 키는 점으로 이은 문자열이고 파일 이름으로 시작한다. 예: `{"collect.sync.done": "{count}건을 수집했습니다"}`.
   - 자리표시자는 Python `str.format`의 이름 붙은 필드(`{count}`)다. `t(key, **kwargs)`는 `템플릿.format(**kwargs)`를 돌려준다.
@@ -671,6 +694,8 @@ def register(app: typer.Typer) -> None: ...    # cli/__init__.py가 언어를 �
   - 세트는 `day1`과 `day2` 두 개다. `day2`는 `day1`의 24시간 뒤 상태다.
   - 응답 본문과 함께 한도 관련 헤더(§3.1)만 남긴 `headers.json`을 둔다. 나머지 헤더와 토큰은 지운다.
   - 파일 이름 규칙은 A가 정한다. A만 쓰고 읽기 때문이다.
+  - 저장본은 `tests/make_api_fixtures.py`로 만든다. 파일을 손으로 고치지 않고, 스크립트의 목록을 고친 뒤 다시 실행한다. 저장본이 스크립트의 결과와 같은지 시험이 확인한다.
+  - 용어는 기본 수집 분야(`llm`, `agents`), `speech-recognition` 분야, `ai_keywords`의 것만 있다(§8.2 시나리오). 다른 분야를 고르면 그 질의의 저장본이 없어 건너뛴다. 그 출처의 상태는 `partial`이 되고(질의가 모두 없으면 `failed`) 이유가 `sync_run.errors`에 남는다.
 - **오프라인 모드**: `EXPANDRA_OFFLINE=1`이면 수집기가 네트워크 대신 `EXPANDRA_FIXTURE_DIR`(기본: 현재 폴더의 `tests/fixtures`) 아래 `api/<EXPANDRA_FIXTURE_SET>`(기본 `day1`)을 읽는다. 개발과 시험용이며, 설치본에는 저장본이 없다.
 - **문서 표본**(B → A): 오프라인 모드에서 상세 조회는 아래 파일이 있으면 그 파일을 응답으로 쓴다.
   - `tests/fixtures/docs/gh__<소유자>__<저장소>.md`: 그 GitHub 저장소의 README
