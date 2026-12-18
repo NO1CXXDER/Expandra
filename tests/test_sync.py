@@ -97,8 +97,11 @@ def limited(when):
     return httpx.Response(403, headers=limit_headers(when))
 
 
-def github_api(*names, readme=None, release=None, search=None):
-    """저장소 목록과 상세 조회. readme, release는 저장소 이름을 받아 응답을 돌려준다."""
+def github_api(*names, readme=None, release=None, search=None, info=None):
+    """저장소 목록과 상세 조회. readme, release, info는 저장소 이름을 받아 응답을 돌려준다.
+
+    info는 저장소 정보(`/repos/{소유자}/{저장소}`)다. 따로 주지 않으면 공개 저장소로 답한다.
+    """
 
     def handler(request):
         path = request.url.path
@@ -107,6 +110,9 @@ def github_api(*names, readme=None, release=None, search=None):
                 return search()
             return httpx.Response(200, json={"items": [repo(n) for n in names]})
         name = "/".join(path.split("/")[2:4])
+        if path == f"/repos/{name}":
+            answer = info(name) if info else None
+            return answer or httpx.Response(200, json=repo(name))
         if path.endswith("/readme"):
             answer = readme(name) if readme else None
             return answer or httpx.Response(200, text=f"# {name}")
@@ -302,6 +308,194 @@ def test_many_failing_items_do_not_block_new_ones_forever(
         run_sync(conn)
     done = [bool(item(conn, f"o/good{n}")["detail_checked_at"]) for n in range(20)]
     assert all(done[:10]), done  # 막 들어온 것은 다음 실행으로 밀릴 수 있다
+
+
+# --- 미뤄 둔 저장소는 상세 조회 전에 공개 여부를 다시 확인(기획서 §6.1, PR #9 리뷰) ---
+
+LATER = "2026-12-17T04:00:00Z"
+
+
+def half_done(conn, online):
+    """README만 받고 릴리스에서 멈춘 저장소 o/a를 남긴다."""
+    online("github", github_api("o/a", release=lambda name: httpx.Response(500)))
+    run_sync(conn)
+    assert tuple(item(conn, "o/a"))[1:] == (None, "# o/a", None)
+
+
+def secret_api(*names, info):
+    """o/a의 README와 릴리스를 요청하면 읽기 권한이 있는 토큰처럼 비공개 내용을 준다."""
+
+    def only_a(answer):
+        return lambda name: answer() if name == "o/a" else None
+
+    return github_api(
+        *names,
+        info=lambda name: info if name == "o/a" else None,
+        readme=only_a(lambda: httpx.Response(200, text="SECRET")),
+        release=only_a(lambda: httpx.Response(200, json={"tag_name": "v9-secret"})),
+    )
+
+
+def detail_calls(paths, name="o/a"):
+    return [p for p in paths if p.startswith(f"/repos/{name}/")]
+
+
+def stored(conn):
+    """GitHub 저장소마다 저장된 원문과 버전(이름순)."""
+    rows = conn.execute(
+        "SELECT external_id, body, tag FROM item "
+        "LEFT JOIN document ON document.item_id = item.id "
+        "LEFT JOIN item_version ON item_version.item_id = item.id "
+        "WHERE source = 'github' ORDER BY external_id"
+    )
+    return [tuple(row) for row in rows]
+
+
+def changed(**over):
+    return httpx.Response(200, json={**repo("o/a"), **over})
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        changed(private=True, visibility="private"),
+        changed(private=True, visibility="internal"),
+        changed(private=None),
+        changed(archived=True),
+        changed(fork=True),
+        httpx.Response(404),
+        httpx.Response(451),
+    ],
+    ids=["private", "internal", "unknown", "archived", "fork", "deleted", "blocked"],
+)
+def test_pending_repository_that_left_is_not_read(conn, online, monkeypatch, info):
+    """미뤄 둔 저장소가 그 사이 수집 대상에서 빠졌으면 README와 릴리스를 요청하지 않는다."""
+    half_done(conn, online)
+
+    at(monkeypatch, LATER)
+    paths = online("github", secret_api("o/b", info=info))
+    report = run_sync(conn)
+    assert "/repos/o/a" in paths and detail_calls(paths) == []
+    assert tuple(item(conn, "o/a"))[1:] == (
+        LATER,
+        "# o/a",
+        None,
+    )  # 저장한 원문은 그대로
+    assert tuple(item(conn, "o/b"))[1:] == (LATER, "# o/b", "v1.0.0")
+    assert stored(conn) == [("o/a", "# o/a", None), ("o/b", "# o/b", "v1.0.0")]
+    assert (report.status, by_source(report)["github"].error) == ("ok", None)
+
+    # 조회를 마친 것으로 적었으므로 다음 실행의 상세 조회는 다시 묻지 않는다. 지표 갱신이
+    # 저장소 정보를 볼 수는 있지만(§3.1), README와 릴리스는 끝내 요청하지 않는다.
+    at(monkeypatch, "2026-12-17T05:00:00Z")
+    paths = online("github", secret_api("o/b", info=info))
+    run_sync(conn)
+    assert detail_calls(paths) == []
+    assert stored(conn) == [("o/a", "# o/a", None), ("o/b", "# o/b", "v1.0.0")]
+
+
+def test_private_readme_is_not_stored_after_a_rate_limited_run(
+    conn, online, monkeypatch
+):
+    """리뷰의 재현 절차: 첫 실행은 README에서 한도, 다음 실행의 검색에는 없고 비공개다."""
+    online(
+        "github",
+        github_api("o/a", readme=lambda name: limited("2026-12-17T03:10:00Z")),
+    )
+    run_sync(conn)
+    assert tuple(item(conn, "o/a"))[1:] == (None, None, None)
+
+    at(monkeypatch, LATER)
+    private = changed(private=True, visibility="private")
+    paths = online("github", secret_api(info=private))
+    report = run_sync(conn)
+    assert detail_calls(paths) == []
+    assert stored(conn) == [("o/a", None, None)]
+    assert report.status == "ok"
+
+
+def test_pending_repository_still_public_is_read_after_the_check(
+    conn, online, monkeypatch
+):
+    half_done(conn, online)
+    at(monkeypatch, LATER)
+    paths = online("github", github_api("o/b"))
+    report = run_sync(conn)
+    # 확인이 먼저다. 그 뒤의 요청은 지표 갱신의 것이다(§3.1).
+    assert [p for p in paths if p.startswith("/repos/o/a")][:3] == [
+        "/repos/o/a",
+        "/repos/o/a/readme",
+        "/repos/o/a/releases/latest",
+    ]
+    assert tuple(item(conn, "o/a"))[1:] == (LATER, "# o/a", "v1.0.0")
+    assert report.status == "ok"
+
+
+def test_repository_seen_in_this_search_is_not_checked_twice(conn, online, monkeypatch):
+    half_done(conn, online)
+    at(monkeypatch, LATER)
+    paths = online("github", github_api("o/a"))
+    run_sync(conn)
+    assert [p for p in paths if p.startswith("/repos/")] == [
+        "/repos/o/a/readme",
+        "/repos/o/a/releases/latest",
+    ]
+    assert item(conn, "o/a")["tag"] == "v1.0.0"
+
+
+@pytest.mark.parametrize(
+    ("info", "error"),
+    [
+        (httpx.Response(500), "github: HTTP 500"),
+        (httpx.Response(401), "github: HTTP 401"),
+        (httpx.Response(200, json=["odd"]), "github: unexpected response format"),
+        (httpx.Response(200, text="<html>"), "github: invalid JSON response"),
+    ],
+    ids=["outage", "bad token", "odd json", "not json"],
+)
+def test_pending_repository_waits_when_the_check_fails(
+    conn, online, monkeypatch, info, error
+):
+    """확인하지 못하면 README와 릴리스를 요청하지 않고, 다음 실행에서 다시 확인한다."""
+    half_done(conn, online)
+    at(monkeypatch, LATER)
+    paths = online("github", secret_api("o/b", info=info))
+    report = run_sync(conn)
+    part = by_source(report)["github"]
+    assert detail_calls(paths) == []
+    assert tuple(item(conn, "o/a"))[1:] == (None, "# o/a", None)
+    assert (report.status, part.state, part.error) == ("partial", "partial", error)
+    assert item(conn, "o/b")["tag"] == "v1.0.0"
+
+    at(monkeypatch, "2026-12-17T05:00:00Z")
+    online("github", github_api("o/b"))
+    assert run_sync(conn).status == "ok"
+    assert tuple(item(conn, "o/a"))[1:] == ("2026-12-17T05:00:00Z", "# o/a", "v1.0.0")
+
+
+def test_rate_limit_during_the_check_is_respected(conn, online, monkeypatch):
+    half_done(conn, online)
+    at(monkeypatch, LATER)
+    reset = "2026-12-17T04:40:00Z"
+    paths = online("github", secret_api("o/b", info=limited(reset)))
+    report = run_sync(conn)
+    part = by_source(report)["github"]
+    assert [p for p in paths if p.startswith("/repos/")] == ["/repos/o/a"]
+    assert (part.state, part.limited) == ("partial", True)
+    assert state(conn, "github")[1] >= reset
+    assert tuple(item(conn, "o/a"))[1:] == (None, "# o/a", None)
+    assert item(conn, "o/b")["detail_checked_at"] is None  # 남은 조회도 멈춘다
+
+    paths.clear()
+    at(monkeypatch, "2026-12-17T04:30:00Z")
+    assert by_source(run_sync(conn))["github"].state == "waiting"
+    assert paths == []
+
+    at(monkeypatch, "2026-12-17T04:41:00Z")
+    paths = online("github", github_api("o/b"))
+    assert run_sync(conn).status == "ok"
+    assert "/repos/o/a" in paths and "/repos/o/b" not in paths
+    assert item(conn, "o/a")["tag"] == item(conn, "o/b")["tag"] == "v1.0.0"
 
 
 # --- 마지막 응답에서 한도를 다 쓴 실행(client.next_allowed_at()) ---

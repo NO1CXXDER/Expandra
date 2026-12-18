@@ -128,7 +128,8 @@ def test_collectors_read_both_days_without_errors(offline, chosen):
         for collector, wanted in ((github, PLANTED), (huggingface, [MODEL])):
             with collector.open_client() as client:
                 found = collector.search(client, terms, offsets[collector.SOURCE])
-                details = collector.fetch_details(client, wanted)
+                names = [item.external_id for item in found.items]
+                details = collector.fetch_details(client, wanted, confirmed=names)
             assert found.error is None and found.resume_at is None
             assert details.error is None
             assert set(wanted) <= {item.external_id for item in found.items}
@@ -149,7 +150,7 @@ def test_two_days_into_the_database(offline):
             with collector.open_client() as client:
                 found = collector.search(client, terms, offsets[source])
                 ids = [item.external_id for item in found.items]
-                details = collector.fetch_details(client, ids).details
+                details = collector.fetch_details(client, ids, confirmed=ids).details
             offsets[source] = found.next_offset
             with conn:
                 saved = save_items(conn, source, found.items, details)

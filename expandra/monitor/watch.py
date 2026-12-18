@@ -549,11 +549,18 @@ def _fetch(
     if found.error is not None and not found.succeeded:
         return found, nothing  # 질의가 모두 거절됐다. 실패한 출처의 자료는 쓰지 않는다
     wanted = _detail_targets(conn, source, found)
-    return found, _fetch_details(collector, client, wanted, run_id)
+    # 미뤄 둔 항목 가운데 이번 검색에 다시 나오지 않은 것은, 수집기가 지금도 수집 대상인지
+    # 확인한 뒤에 받는다(기획서 §6.1).
+    confirmed = frozenset(item.external_id for item in found.items)
+    return found, _fetch_details(collector, client, wanted, run_id, confirmed)
 
 
 def _fetch_details(
-    collector, client: SourceClient, wanted: list[str], run_id: int
+    collector,
+    client: SourceClient,
+    wanted: list[str],
+    run_id: int,
+    confirmed: frozenset[str],
 ) -> DetailResult:
     details: dict = {}
     failed: list[str] = []
@@ -561,7 +568,7 @@ def _fetch_details(
     for _ in range(_DETAIL_ROUNDS):
         if not wanted:
             break
-        result = collector.fetch_details(client, wanted)
+        result = collector.fetch_details(client, wanted, confirmed=confirmed)
         details |= result.details
         failed += result.failed
         error = result.error or error

@@ -61,8 +61,13 @@ def test_field_metadata(catalog, field_id):
     assert isinstance(field["default"], bool)
     assert re.search(r"[가-힣]", field["name"]["ko"])
     assert re.search(r"[A-Za-z]", field["name"]["en"])
-    for key in ("github_topics", "hf_tasks"):
-        _check_terms(field[key], r"[a-z0-9]+(?:-[a-z0-9]+)*")
+    slug = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+    _check_terms(field["github_topics"], slug)
+    # 전용 HF 작업이 없으면 제목·태그로 판정한다. text-generation은 llm에서 수집한다.
+    if field_id in {"agents", "coding-assistant", "local-inference"}:
+        assert field["hf_tasks"] == []
+    else:
+        _check_terms(field["hf_tasks"], slug)
     _check_terms(field["keywords"], r"[a-z0-9 .-]+")
     _check_terms(field["arxiv_categories"], r"[a-z]+\.[A-Z]{2}")
 

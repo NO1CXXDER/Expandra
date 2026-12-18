@@ -1,11 +1,10 @@
-"""프로필과 검색 용어(B). A의 수집기가 `search_terms()`를 부른다.
+"""수집기가 사용할 검색 용어를 만든다(협업 문서 §3.1, §4.4)."""
 
-부트스트랩의 빈 구현은 프로필을 읽지 않고, 기본 수집 분야와 ai_keywords의 용어만
-돌려준다(협업 문서 §4.1의 3번). 프로필 분야와 사용자 키워드는 B가 채운다.
-"""
-
+import json
 import logging
+import sqlite3
 
+from expandra.collect.http import safe_query
 from expandra.data.fields import load_fields
 
 log = logging.getLogger(__name__)
@@ -13,32 +12,57 @@ log = logging.getLogger(__name__)
 TERM_KEYS = ("github_topics", "hf_tasks", "keywords")
 
 
-def _add(target: list[str], values) -> None:
-    if not isinstance(values, list):
-        return
-    for value in values:
-        if isinstance(value, str):
-            term = value.strip().lower()
-            if term and term not in target:
-                target.append(term)
+def _strings(raw: str) -> list[str]:
+    values = json.loads(raw)
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ValueError("문자열 배열이 필요합니다.")
+    return values
 
 
-def search_terms(conn) -> dict[str, list[str]]:
-    """수집에 쓸 검색 용어. 키는 "github_topics", "hf_tasks", "keywords".
-
-    소문자, 중복 제거, 순서는 기본 수집 분야 → 프로필 분야 → 사용자 키워드("keywords"에만)
-    → ai_keywords("keywords"에만). 프로필이 없거나 실패하면 기본 수집 분야와
-    ai_keywords의 용어만 돌려준다.
-    """
-    terms: dict[str, list[str]] = {key: [] for key in TERM_KEYS}
+def _interests(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
+    """두 열을 모두 검증한 뒤 사용한다. 손상된 프로필의 일부만 반영하지 않는다."""
     try:
-        fields = load_fields()
-        for field in fields["fields"].values():
-            if isinstance(field, dict) and field.get("default") is True:
+        row = conn.execute(
+            "SELECT fields, keywords FROM profile WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return [], []
+        return _strings(row[0]), _strings(row[1])
+    except Exception:
+        # §4.1 공유 함수. DB 경로나 원본 키워드가 예외 메시지에 포함될 수 있다.
+        log.warning("관심사를 읽지 못해 기본 검색어만 사용합니다.")
+        return [], []
+
+
+def _add(target: dict[str, None], values: list[str]) -> None:
+    for value in values:
+        # 소문자 변환으로 허용되지 않은 원문 문자가 통과하지 않게 먼저 검사한다.
+        term = safe_query(value)
+        if term is not None:
+            target[term.lower()] = None
+
+
+def search_terms(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """기본 분야 → 프로필 분야 → 사용자 키워드 → 기본 AI 키워드 순으로 합친다.
+
+    같은 종류 안에서는 소문자로 바꾼 첫 항목만 유지한다. 사용자 입력은
+    keywords에만 넣으며 프로필이 없거나 읽기에 실패하면 기본값만 사용한다.
+    """
+    terms: dict[str, dict[str, None]] = {key: {} for key in TERM_KEYS}
+    try:
+        catalog = load_fields()
+        fields = catalog["fields"]
+        selected, keywords = _interests(conn)
+        defaults = [name for name, field in fields.items() if field["default"]]
+        names = [name.strip().lower() for name in selected]
+        for name in dict.fromkeys(defaults + names):
+            # 사전에서 사라진 분야 ID는 검색어나 분류 태그로 보내지 않는다.
+            if name in fields:
                 for key in TERM_KEYS:
-                    _add(terms[key], field.get(key))
-        _add(terms["keywords"], fields["ai_keywords"])
-    except Exception as exc:
-        # 상대 쪽이 부르는 함수는 예외를 밖으로 던지지 않는다(§4.1의 2번).
-        log.warning("검색 용어를 만들지 못했습니다: %s", exc)
-    return terms
+                    _add(terms[key], fields[name][key])
+        _add(terms["keywords"], keywords)
+        _add(terms["keywords"], catalog["ai_keywords"])
+    except Exception:
+        log.warning("검색 용어를 만들지 못했습니다.")
+        return {key: [] for key in TERM_KEYS}
+    return {key: list(values) for key, values in terms.items()}

@@ -188,7 +188,7 @@ def test_stopped_source_is_not_refreshed(
     monkeypatch.setattr(github, "search", answer)
     if detail is not None:
         monkeypatch.setattr(watch, "_detail_targets", lambda *args: ["o/a"])
-        monkeypatch.setattr(github, "fetch_details", lambda *args: detail)
+        monkeypatch.setattr(github, "fetch_details", lambda *args, **kw: detail)
     report = run_sync(conn)
     assert report.sources[0].state == state
     assert refresh.calls == ["huggingface", "arxiv", "hackernews"]

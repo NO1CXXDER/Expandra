@@ -9,6 +9,7 @@ DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/_
 
 import logging
 import re
+from collections.abc import Collection
 
 from expandra.collect import (
     Candidate,
@@ -169,8 +170,17 @@ def _gated(value) -> bool | str:
 # --- 상세 조회 ------------------------------------------------------------------
 
 
-def fetch_details(client: SourceClient, external_ids: list[str]) -> DetailResult:
-    """모델 카드 원문을 받는다. 없으면(404 · 401 · 403) None으로 남긴다."""
+def fetch_details(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    confirmed: Collection[str] = (),
+) -> DetailResult:
+    """모델 카드 원문을 받는다. 없으면(404 · 401 · 403) None으로 남긴다.
+
+    `confirmed`(이번 검색에 나온 모델)는 GitHub 수집기와 부르는 방법을 맞춘 것이고 쓰지 않는다.
+    인증하지 않으므로 비공개로 바뀐 모델의 카드는 오지 않는다.
+    """
     return run_details(SOURCE, external_ids, lambda name: _fetch_detail(client, name))
 
 
