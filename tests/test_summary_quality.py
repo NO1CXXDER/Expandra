@@ -109,6 +109,7 @@ def test_list_item_can_be_cited_along_with_its_introduction():
     ("source", "variant", "preferred"),
     [
         ("Speech recognition model.", "구두 인식", "음성 인식"),
+        ("Sequences of image patches.", "이미지 풍부한 시퀀스", "이미지 패치 시퀀스"),
         ("Searches dense vectors.", "밀도 벡터", "밀집 벡터"),
         ("Transcribes Korean speech.", "한국어 구두를", "한국어 음성을"),
         ("Pretrained transformers.", "전개 모델", "트랜스포머 모델"),

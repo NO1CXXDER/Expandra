@@ -26,6 +26,11 @@ _TERMS = (
     ),
     (re.compile(r"\btransformers?\b", re.I), "전개 모델", "트랜스포머 모델"),
     (re.compile(r"\btransformers?\b", re.I), "전개자", "트랜스포머"),
+    (
+        re.compile(r"\bsequences? of image patches\b", re.I),
+        "이미지 풍부한 시퀀스",
+        "이미지 패치 시퀀스",
+    ),
     (re.compile(r"\bdense vectors?\b", re.I), "밀도 벡터", "밀집 벡터"),
     (re.compile(r"\bcomputer vision\b", re.I), "컴퓨터 비주얼", "컴퓨터 비전"),
 )
