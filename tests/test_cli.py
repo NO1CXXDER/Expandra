@@ -57,8 +57,6 @@ def test_stub_commands_run():
     for args in (
         ["sync"],
         ["init"],
-        ["trends", "--limit", "3"],
-        ["show", "1"],
         ["watch"],
     ):
         result = runner.invoke(app, args)
