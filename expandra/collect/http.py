@@ -32,6 +32,7 @@ import httpx
 
 from expandra.common.limits import RETRY_DELAYS_SEC, SOURCES, WAIT_MAX_SEC
 from expandra.common.timeutil import format_utc
+from expandra.i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -125,12 +126,12 @@ def safe_query(text: str) -> str | None:
         or not _ALLOWED.fullmatch(query)
         or not _WORD.search(query)
     ):
-        log.warning("안전 검사를 통과하지 못한 검색어를 보내지 않습니다.")
+        log.warning("%s", t("collect.query.unsafe"))
         return None
     lowered = query.lower()
     for name in _personal_strings():
         if re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", lowered):
-            log.warning("사용자 정보가 든 검색어를 보내지 않습니다.")
+            log.warning("%s", t("collect.query.personal"))
             return None
     return query
 
