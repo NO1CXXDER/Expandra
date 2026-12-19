@@ -30,6 +30,12 @@ from expandra.data.matching import match_fields, matches_keyword
         ("AI    agents", "ai-agent", True),
         ("Search libraries", "library", True),
         ("vector searches", "vector search", True),
+        ("Biases in models", "bias", True),
+        ("model_biases를", "model bias", True),
+        ("embedding biases", "embedding bias", True),
+        ("debiases", "bias", False),
+        ("biasesExtra", "bias", False),
+        ("biases", "biases", True),
         ("a llamaXcpp port", "llama.cpp", False),
         ("LLAMA.CPP on CPU", "llama.cpp", True),
         ("llm2", "llm", False),
@@ -67,7 +73,12 @@ def test_keyword_boundary_and_regular_plurals(text, term, expected):
             "text-generation",
             {"llm", "coding-assistant"},
         ),
-        ("huggingface", "Index", [], "sentence-similarity", set()),
+        ("huggingface", "all-MiniLM-L6-v2", [], "sentence-similarity", {"embeddings"}),
+        ("huggingface", "Demo", ["sentence-similarity"], None, {"embeddings"}),
+        ("huggingface", "Demo", ["TEXT-GENERATION"], " ", {"llm"}),
+        ("huggingface", "Demo", ["sentence-similarity"], "text-generation", {"llm"}),
+        ("github", "Demo", ["sentence-similarity"], None, set()),
+        ("huggingface", "Index", [], "question-answering", {"rag"}),
         (
             "huggingface",
             "Model",
@@ -104,10 +115,31 @@ def test_only_supported_fields(source, title, tags, task, expected):
     )
 
 
+@pytest.mark.parametrize("source", ["huggingface", "arxiv", "hackernews"])
+def test_only_github_uses_summary(source):
+    assert not match_fields(load_fields(), source, title="Index", summary="LLM")
+
+
+def test_github_summary_adds_keywords_without_crossing_text_boundaries():
+    assert match_fields(
+        load_fields(),
+        "github",
+        title="LLMs",
+        tags=["asr", "coding"],
+        summary="assistant for storage and AI_agents",
+    ) == {"llm", "speech-recognition", "agents"}
+
+
 def test_ambiguous_codes_follow_the_dictionary():
     catalog = load_fields()
     fields = catalog["fields"]
     fields["rag"]["hf_tasks"].append("automatic-speech-recognition")
+    assert not match_fields(
+        catalog,
+        "huggingface",
+        title="Audio model",
+        tags=["automatic-speech-recognition"],
+    )
     assert (
         match_fields(
             catalog,

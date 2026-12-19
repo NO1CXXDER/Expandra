@@ -59,6 +59,7 @@ class ItemChanges:
 # 최신 시각을 찾은 뒤 그 시각 기준 18~30시간 전 구간만 읽는다.
 _OBSERVATIONS = """
 SELECT i.id, i.tech_id, i.source, i.title, i.tags, i.extra,
+       CASE WHEN i.source = 'github' THEN i.summary END AS summary,
        s.captured_at, s.downloads_30d,
        s.stars, s.forks, s.downloads_total, s.likes, s.points, s.comments,
        p.captured_at AS previous_at,
@@ -128,6 +129,7 @@ def _fields(catalog: dict, item: sqlite3.Row) -> frozenset[str]:
             if isinstance(tags, list)
             else (),
             pipeline_tag=pipeline if isinstance(pipeline, str) else None,
+            summary=item["summary"],
         )
     )
 
