@@ -136,6 +136,46 @@ def test_unsafe_cached_claim_is_checked_again(db, monkeypatch):
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
 
 
+def test_old_summary_missing_bound_is_not_displayed_or_regenerated(db, monkeypatch):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "Runs up to 5 times faster."
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {"text": "Runs 5 times faster.", "evidence": [1]},
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
+
+
+def test_rejected_feature_discards_whole_summary_and_caches_failure(db, monkeypatch):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "The model retrieves text. It can also index documents."
+    generate = Mock(
+        return_value={
+            "purpose": {"text": "Retrieves text.", "evidence": [1]},
+            "features": [
+                {"text": "It can also index documents using a", "evidence": [2]}
+            ],
+        }
+    )
+    monkeypatch.setattr(summary, "_generate", generate)
+    for _ in range(2):
+        out = render(db, raw)
+        assert t("ui.result.rejected") in out and t("ui.result.verified") not in out
+        assert "Retrieves text." not in out and "using a" not in out
+        assert out.splitlines()[-2:] == sentences([raw])
+    assert generate.call_count == 1
+    row = db[0].execute("SELECT verified, body FROM summary").fetchone()
+    assert row["verified"] == 0 and json.loads(row["body"]) == {}
+
+
 @pytest.mark.parametrize(
     ("claim", "evidence", "expected"),
     [

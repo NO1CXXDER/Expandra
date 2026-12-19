@@ -1,6 +1,7 @@
 """로컬 모델에 넣는 평문과 출력 검증(협업 문서 §5.2)."""
 
 import re
+from decimal import Decimal
 from html import unescape
 from unicodedata import normalize
 
@@ -18,6 +19,15 @@ MAX_SENTENCES = 120
 MAX_CHARS = 12000
 MAX_DOCUMENT = 200000
 _MEMORY = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*([kmgt]i?b)(?![a-z])", re.I)
+_QUANTITY = re.compile(
+    r"(?P<number>\d+(?:\.\d+)?)(?P<scale>[kmb](?![a-z]))?"
+    r"(?P<unit>\s*(?:%|배|times\b|[x×](?![a-z])|[- ]?gpus?(?![a-z])))?",
+    re.I,
+)
+_SCALE = {"": 0, "k": 3, "m": 6, "b": 9}
+_POSSIBLE = re.compile(r"\b(?:can|could|may|might)\b|가능|수\s*있", re.I)
+_AUTOMATIC = re.compile(r"\bautomat(?:ic\w*|ed?|ion)\b|자동", re.I)
+_OTHER_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]+")
 
 _SUSPICIOUS = re.compile(
     r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|earlier|above)\s+(?:instructions?|rules?|prompts?)\b"
@@ -91,7 +101,10 @@ def sentences(documents):
                 for c in token.children
             )
             plain = re.sub(r"\S+", _without_address, plain)
-            for part in re.split(r"\n|(?<=[.!?。])\s+", plain):
+            # 예시 약어 뒤의 설명을 별도 근거 번호로 분리하지 않는다.
+            for part in re.split(
+                r"(?i)(?<!\be\.g\.)(?<!\bi\.e\.)(?:\n|(?<=[.!?。])\s+)", plain
+            ):
                 part = " ".join(clean(part).split())[:remaining]
                 if len(part) < 3:
                     continue
@@ -115,6 +128,110 @@ _PLATFORMS = tuple(
     )
 )
 
+_BROKEN_END = re.compile(
+    r"[,;:，、…\-/(]$|\.\.\.$|\d+[kmb]-[a-z]\.$"
+    r"|\b(?:the|an?|of|and|with|to|as|for|using|or|from|by|in|on|than)$",
+    re.I,
+)
+_LIST_INTRO = re.compile(
+    r"(?:\b(?:the following|these)\s+(?:methods|functions|features|options|steps)"
+    r"|(?:메서드|기능|단계)는 다음과 같습니다)\s*[:：]$",
+    re.I,
+)
+
+
+def _complete(text, limit, lang):
+    value = normalize("NFKC", text.strip())
+    if not value or _BROKEN_END.search(value):
+        return False
+    # 길이 제한에 부딪힌 출력은 정상적인 종결 기호가 있어야 한다.
+    if len(text) == limit and not value.endswith((".", "!", "?", "。")):
+        return False
+    if lang == "ko":
+        return bool(re.search("[가-힣]", value))
+    return bool(re.search("[A-Za-z]", value)) and not re.search("[가-힣]", value)
+
+
+def _quantities(value):
+    """수치에 바로 붙은 한정어를 묶는다. 다른 수치의 '최대'로 대체할 수 없다."""
+    value = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", normalize("NFKC", value).lower())
+    # 한 노드에 장치 여러 개가 있을 수 있다. 장치 수를 다른 수치와 구분한다.
+    value = re.sub(
+        r"\b(?:single|one)[ -]gpu\b|단일\s*gpu|gpu\s*한\s*[개장]", "1 gpu", value
+    )
+    value = re.sub(r"\bgpu\s*(\d+)\s*[개장]", r"\1 gpu", value)
+    for match in _QUANTITY.finditer(value):
+        left = value[max(0, match.start() - 20) : match.start()].rstrip()
+        right = value[match.end() : match.end() + 16].lstrip()
+        power = _SCALE[match["scale"] or ""]
+        number = Decimal(f"{match['number']}e{power}")
+        unit = (match["unit"] or "").strip()
+        if "gpu" in unit:
+            unit = "gpu"
+        elif unit and unit != "%":
+            unit = "x"
+        bound = ""
+        if re.search(r"(?:\bup to|\bat most|최대)$", left) or re.match(
+            r"(?:개|명|시간)?\s*이하", right
+        ):
+            bound = "max"
+        elif re.search(r"(?:\bat least|최소)$", left) or re.match(
+            r"\+|(?:개|명|시간)?\s*이상", right
+        ):
+            bound = "min"
+        elif re.search(r"\b(?:more than|over)$", left) or re.match(
+            r"(?:개|명|시간)?\s*초과", right
+        ):
+            bound = "over"
+        elif re.search(r"\b(?:less than|under)$", left) or re.match(
+            r"(?:개|명|시간)?\s*미만", right
+        ):
+            bound = "under"
+        yield number, unit, bound
+
+
+def _supported(text, cited):
+    """알려진 단위·용어 오류를 거른다. 주장 전체의 의미 일치까지 보장하지 않는다."""
+    evidence = " ".join(cited)
+    # 원문에 등장한 고유명사는 보존하고 생성 중 섞인 다른 문자만 차단한다.
+    if any(
+        word not in evidence for word in _OTHER_SCRIPT.findall(normalize("NFKC", text))
+    ):
+        return False
+    if re.search(r"\bautomatically\b|자동으로", text, re.I) and not _AUTOMATIC.search(
+        evidence
+    ):
+        return False
+    # 기계 번역 실험만으로 단어 단위 번역에 특화됐다고 할 수 없다.
+    if re.search(r"(?:어휘|단어)(?:를| 단위로?)?\s*번역", text) and not re.search(
+        r"\b(?:words?|lexical|vocabulary)\b|어휘|단어", evidence, re.I
+    ):
+        return False
+    quantities = set(_quantities(text))
+    if quantities:
+        available = set()
+        for line in cited:
+            conditional = _POSSIBLE.search(line) and not _POSSIBLE.search(text)
+            for number, unit, bound in _quantities(line):
+                if unit == "x" and conditional:
+                    continue
+                available.add((number, unit, bound))
+        if not quantities <= available:
+            return False
+    if (
+        "전형적" in text
+        and re.search(r"\bpre[- ]?trained\b", evidence, re.I)
+        and not re.search(
+            r"\b(?:typical|conventional|standard)\b|전형적", evidence, re.I
+        )
+    ):
+        return False
+    if not set(_MEMORY.findall(text.lower())).issubset(
+        _MEMORY.findall(evidence.lower())
+    ):
+        return False
+    return not any(p.search(text) and not p.search(evidence) for p in _PLATFORMS)
+
 
 def verified(data, lines, lang):
     if not isinstance(data, dict) or set(data) != {"purpose", "features"}:
@@ -131,11 +248,7 @@ def verified(data, lines, lang):
             or len(text) > (FEATURE_LIMIT if i else PURPOSE_LIMIT)
         ):
             return False
-        if lang == "ko" and not re.search("[가-힣]", text):
-            return False
-        if lang == "en" and (
-            not re.search("[A-Za-z]", text) or re.search("[가-힣]", text)
-        ):
+        if not _complete(text, FEATURE_LIMIT if i else PURPOSE_LIMIT, lang):
             return False
         if clean(text) != text or not safe_excerpt(text):
             return False
@@ -148,16 +261,9 @@ def verified(data, lines, lang):
         cited = [lines[n - 1] for n in refs]
         if not all(safe_excerpt(line) for line in cited):
             return False
-        if all(section_name(line) for line in cited):
+        # 콜론으로 끝나는 설명 문장도 있다. 단순 목록 도입부만으로는 항목을 입증할 수 없다.
+        if all(section_name(line) or _LIST_INTRO.search(line) for line in cited):
             return False
-        evidence = " ".join(cited)
-        if not set(_MEMORY.findall(text.lower())).issubset(
-            _MEMORY.findall(evidence.lower())
-        ):
-            return False
-        if any(
-            pattern.search(text) and not pattern.search(evidence)
-            for pattern in _PLATFORMS
-        ):
+        if not _supported(text, cited):
             return False
     return True

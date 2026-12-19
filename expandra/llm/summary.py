@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from typing import NamedTuple
 
@@ -12,6 +13,24 @@ from expandra.common.timeutil import now_utc
 from expandra.i18n import get_lang, t
 from expandra.llm import client, server
 from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
+
+# 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
+_TERMS = (
+    (re.compile(r"\bspeech recognition\b", re.I), "구두 인식", "음성 인식"),
+    (re.compile(r"\bdense vectors?\b", re.I), "밀도 벡터", "밀집 벡터"),
+    (re.compile(r"\bcomputer vision\b", re.I), "컴퓨터 비주얼", "컴퓨터 비전"),
+)
+
+
+def display_text(claim, lines, lang):
+    text = claim["text"]
+    if lang == "ko":
+        for term, variant, preferred in _TERMS:
+            if variant in text and any(
+                term.search(lines[n - 1]) for n in claim["evidence"]
+            ):
+                text = text.replace(variant, preferred)
+    return text
 
 
 def _save(conn, key, lang, digest, model, data, lines):
@@ -138,7 +157,11 @@ def summarize(conn, key, items, emit, *, prepared=None):
         claims = [purpose, *claims]
     seen = set()
     for claim in claims:
-        emit(claim["text"] + " " + " ".join(f"[{n}]" for n in claim["evidence"]))
+        emit(
+            display_text(claim, lines, lang)
+            + " "
+            + " ".join(f"[{n}]" for n in claim["evidence"])
+        )
         for n in claim["evidence"]:
             if n not in seen:
                 emit(f"  [{n}] {lines[n - 1]}")
