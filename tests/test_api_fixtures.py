@@ -244,7 +244,8 @@ def test_real_relevance_for_alerts_and_refresh(offline, with_profile):
         alerts = [
             (name, kind, json.loads(detail).get("tag"))
             for name, kind, detail in conn.execute(
-                "SELECT t.name, a.kind, a.detail FROM alert a JOIN tech t ON t.id=a.tech_id"
+                "SELECT t.name, a.kind, a.detail FROM alert a "
+                "JOIN tech t ON t.id = a.tech_id ORDER BY t.name, a.kind, a.detail"
             )
         ]
         # 검색으로도 지표가 저장되므로 순환 갱신 건수는 별도로 확인한다.
@@ -253,18 +254,14 @@ def test_real_relevance_for_alerts_and_refresh(offline, with_profile):
         ).fetchone()[0]
         if with_profile:
             assert refreshed > 0
-            assert ("ko-asr", "new_version", "v1.1.0") in alerts
-            assert ("ko-asr-model-small", "new_tech", None) in alerts
-            # 둘째 날 새로 생긴 기술 가운데 관심 밖의 것(기본 수집 분야 등)은 알리지 않는다.
-            assert {name for name, _, _ in alerts} == {
-                "ko-asr",
-                "ko-asr-model-small",
-                "Offline voice diary with speech-to-text",
-            }
-            assert not any(
-                name in {"linux-only-asr", "cloud-asr", "studio-asr-ko"}
-                for name, _, _ in alerts
-            )
+            # 이름만 모으면 같은 알림이 두 번 나오거나 종류가 틀려도 모르므로 전체를 비교한다.
+            # 둘째 날 새로 생긴 기술 가운데 관심 밖의 것(기본 수집 분야 등)은 여기에 없다.
+            assert alerts == [
+                # HN 글이 가리키는 저장소는 둘째 날 질의에 없어 아직 모른다. 글만 있는 새 기술이다.
+                ("Offline voice diary with speech-to-text", "new_tech", None),
+                ("ko-asr", "new_version", "v1.1.0"),
+                ("ko-asr-model-small", "new_tech", None),
+            ]
         else:
             assert refreshed == 0
             assert alerts == []
