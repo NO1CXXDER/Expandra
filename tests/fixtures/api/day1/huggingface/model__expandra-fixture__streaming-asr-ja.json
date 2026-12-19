@@ -1,0 +1,21 @@
+{
+ "_id": "000000000000000000000004",
+ "id": "expandra-fixture/streaming-asr-ja",
+ "likes": 47,
+ "downloads": 1700,
+ "downloadsAllTime": 2600,
+ "gated": false,
+ "createdAt": "2026-11-19T02:00:00.000Z",
+ "tags": [
+  "automatic-speech-recognition",
+  "ja",
+  "license:apache-2.0"
+ ],
+ "pipeline_tag": "automatic-speech-recognition",
+ "cardData": {
+  "license": "apache-2.0",
+  "language": [
+   "ja"
+  ]
+ }
+}

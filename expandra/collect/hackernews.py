@@ -2,6 +2,7 @@
 
 - `search()`: 공식 API의 top · best · new 목록을 이 순서로 합쳐 중복을 빼고, 앞에서부터 최대
   200개 글을 열어 AI 관련 글만 최대 50건 남긴다.
+- `refresh()`: 이미 저장한 글의 점수와 댓글 수를 다시 조회한다.
 
 상세 조회가 없다. DB에 쓰지 않는다. 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
@@ -9,10 +10,17 @@
 import logging
 import re
 from datetime import UTC, datetime
-from functools import lru_cache
 from urllib.parse import urlsplit
 
-from expandra.collect import Candidate, SearchResult, metric_values, text_value
+from expandra.collect import (
+    Candidate,
+    Refresh,
+    RefreshResult,
+    SearchResult,
+    metric_values,
+    run_refresh,
+    text_value,
+)
 from expandra.collect.http import (
     RateLimited,
     SourceClient,
@@ -21,6 +29,7 @@ from expandra.collect.http import (
 )
 from expandra.common.limits import HN_SCAN_MAX, MAX_ITEMS
 from expandra.common.timeutil import format_utc, now_utc
+from expandra.data.matching import matches_keyword
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +39,9 @@ LISTS = ("topstories", "beststories", "newstories")
 
 # 링크가 이 사이트면 제목과 관계없이 AI 관련 글로 본다(§3.1).
 RELATED_HOSTS = frozenset({"github.com", "huggingface.co", "arxiv.org"})
+
+# 주소와 저장본 이름에 들어가므로 저장된 글 번호를 검사한다.
+_STORY_ID = re.compile(r"[1-9][0-9]{0,18}")
 
 # 글이 연달아 3번, 또는 모두 합쳐 10번 실패하면 출처 장애로 보고 멈춘다. 실패 하나마다 다시
 # 시도하느라 7초를 기다리므로, 띄엄띄엄 실패해도 끝없이 이어 가지 않는다.
@@ -151,6 +163,24 @@ def _fetch_story(client: SourceClient, story_id: int) -> dict | None:
     return data
 
 
+# --- 지표 갱신 ------------------------------------------------------------------
+
+
+def refresh(client: SourceClient, external_ids: list[str]) -> RefreshResult:
+    """저장된 글의 점수와 댓글 수를 다시 조회한다(§3.1 "지표 기록과 갱신").
+
+    지워지거나 숨겨진 글은 새로 저장할 것이 없다(`Refresh.gone`).
+    """
+    return run_refresh(SOURCE, external_ids, lambda name: _refresh_one(client, name))
+
+
+def _refresh_one(client: SourceClient, external_id: str) -> Refresh:
+    if not _STORY_ID.fullmatch(external_id):
+        raise SourceError(f"{SOURCE}: bad story id")
+    story_id = int(external_id)
+    return Refresh(parse_story(_fetch_story(client, story_id), story_id, now_utc()))
+
+
 # --- 응답 읽기 ------------------------------------------------------------------
 
 
@@ -223,35 +253,5 @@ def is_related(item: Candidate, keywords: list[str]) -> bool:
     """제목에 키워드가 있거나 링크가 정해 둔 세 사이트면 True."""
     if any(_host(link) in RELATED_HOSTS for link in item.links):
         return True
-    title = _normalize(item.title)
-    return any(
-        pattern.search(title)
-        for pattern in map(_keyword_pattern, keywords)
-        if pattern is not None
-    )
-
-
-def _normalize(text: str) -> str:
-    """대소문자, 하이픈, 공백 차이를 없앤다(`multi-agent` = `Multi Agent`)."""
-    return " ".join(text.casefold().replace("-", " ").split())
-
-
-@lru_cache(maxsize=512)
-def _keyword_pattern(keyword: str) -> re.Pattern[str] | None:
-    """단어 단위로 찾는다. 마지막 단어는 복수형도 맞는다(`LLMs`는 `llm`, `storage`는 `rag` 아님).
-
-    B의 분야 판정(`data/matching.py`)과 같은 규칙이다. 그 파일이 main에 들어오면 하나로 합친다.
-    """
-    term = _normalize(keyword)
-    if not term:
-        return None
-    variants = [term]
-    last = term.split()[-1]
-    if last.isascii() and last.isalpha() and len(last) > 1:
-        if last.endswith("y") and last[-2] not in "aeiou":
-            variants.append(term[:-1] + "ies")
-        elif last.endswith(("ch", "sh", "ss", "x", "z")):
-            variants.append(term + "es")
-        elif not last.endswith("s"):
-            variants.append(term + "s")
-    return re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, variants))})(?!\w)")
+    # 분야 판정(B)과 같은 규칙으로 비교한다(§4.4).
+    return any(matches_keyword(item.title, keyword) for keyword in keywords)

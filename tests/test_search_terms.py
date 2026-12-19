@@ -62,26 +62,37 @@ def test_defaults_and_profile_order(db):
     )
     db.execute("PRAGMA query_only = ON")
     terms = search_terms(db)
-    assert terms["github_topics"] == DEFAULTS["github_topics"] + [
+    assert terms["github_topics"] == [
         "speech-recognition",
         "asr",
+        "ai-agents",
+        "llm-agents",
+        "multi-agent-systems",
         "rag",
         "retrieval-augmented-generation",
+        "llm",
+        "large-language-models",
     ]
-    assert terms["hf_tasks"] == DEFAULTS["hf_tasks"] + [
+    assert terms["hf_tasks"] == [
         "automatic-speech-recognition",
         "question-answering",
-        "sentence-similarity",
+        "text-generation",
     ]
-    assert terms["keywords"] == DEFAULTS["keywords"][:6] + [
+    assert terms["keywords"] == [
         "speech recognition",
         "speech-to-text",
         "whisper",
+        "ai agent",
+        "llm agent",
+        "multi-agent",
+        "tool calling",
         "retrieval augmented generation",
         "retrieval-augmented generation",
         "rag",
         "meeting minutes",
         "diffusion",
+        "large language model",
+        "llm",
         "language model",
         "agent",
         "machine learning",
@@ -117,9 +128,7 @@ def test_only_public_search_inputs_are_read(db, caplog):
     assert reads == {"id", "fields", "keywords"}
     assert terms == {
         **DEFAULTS,
-        "keywords": DEFAULTS["keywords"][:6]
-        + ["valid keyword", "a" * 50]
-        + DEFAULTS["keywords"][6:],
+        "keywords": ["valid keyword", "a" * 50] + DEFAULTS["keywords"],
     }
     assert "private" not in caplog.text.lower()
     assert "example.org" not in caplog.text
@@ -152,7 +161,11 @@ def test_closed_connection_returns_defaults(db, caplog):
 def test_two_profiles_do_not_share_results(db):
     _insert(db, ["embeddings"], ["Demo"])
     terms = search_terms(db)
-    assert "feature-extraction" in terms["hf_tasks"]
+    assert terms["hf_tasks"] == [
+        "feature-extraction",
+        "sentence-similarity",
+        "text-generation",
+    ]
     assert "demo" in terms["keywords"]
     db.execute("UPDATE profile SET fields='[]', keywords='[]'")
     assert search_terms(db) == DEFAULTS

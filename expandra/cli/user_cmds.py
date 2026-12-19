@@ -25,9 +25,9 @@ def _display(command, argument):
 
 
 def register(app: typer.Typer) -> None:
-    @app.command("init", help=t("ui.init.help"))
-    def init() -> None:
-        typer.echo(t("ui.cli.not_ready", command="init"))
+    from expandra.cli.setup import register_init
+
+    register_init(app)
 
     @app.command("trends", help=t("ui.trends.help"))
     def trends(

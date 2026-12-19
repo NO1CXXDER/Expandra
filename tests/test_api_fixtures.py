@@ -5,6 +5,7 @@ import re
 
 import make_api_fixtures as fixtures
 import pytest
+import seed
 
 from expandra.collect import github, huggingface
 from expandra.collect.http import RATE_HEADERS
@@ -34,10 +35,10 @@ def offline(monkeypatch):
 
 
 def scenario_terms(*chosen):
-    """기본 수집 분야 → 고른 분야 → ai_keywords 순서의 검색 용어(§4.4)."""
+    """고른 분야 → 기본 수집 분야 → ai_keywords 순서의 검색 용어(§4.4)."""
     data = load_fields()
-    fields = [f for f in data["fields"].values() if f["default"]]
-    fields += [data["fields"][key] for key in chosen if key in data["fields"]]
+    fields = [data["fields"][key] for key in chosen if key in data["fields"]]
+    fields += [f for k, f in data["fields"].items() if f["default"] and k not in chosen]
     terms = {key: [t for field in fields for t in field[key]] for key in KEYS}
     terms["keywords"] += data["ai_keywords"]
     return {key: list(dict.fromkeys(values)) for key, values in terms.items()}
@@ -74,8 +75,15 @@ def test_only_rate_limit_headers_and_invented_owners():
             for name, headers in json.loads(text).items():
                 assert f"{path.removesuffix('headers.json')}{name}" in fixtures.build()
                 assert set(headers) <= set(RATE_HEADERS)
-        owners = re.findall(r"github\.com/([^/\"]+)|\"id\": \"([^/\"]+)/", text)
-        assert {a or b for a, b in owners} <= {"expandra-fixture"}
+        owners = re.findall(
+            r"(?:github\.com|huggingface\.co)/([^/\"]+)"  # 주소
+            r"|\"(?:id|full_name)\": \"([^/\"]+)/"  # 모델과 저장소
+            r"|\"(?:by|login)\": \"([^\"]+)\"",  # HN 작성자, 저장소 소유자
+            text,
+        )
+        assert {name for found in owners for name in found if name} <= {
+            "expandra-fixture"
+        }, path
 
 
 # --- §4.8의 가짜 항목 ---
@@ -111,9 +119,16 @@ def test_planted_items_have_the_agreed_values():
 # --- 수집기로 읽기 ---
 
 
-@pytest.mark.parametrize("chosen", [(), ("speech-recognition",)])
-def test_collectors_read_both_days_without_errors(offline, chosen):
-    """첫 실행은 질의 5개, 다음 날은 이어지는 5개다. 두 날 모두 §4.8 항목을 찾아야 한다."""
+@pytest.mark.parametrize(
+    ("chosen", "found_on"),
+    [((), ("day1",)), (("speech-recognition",), ("day1", "day2"))],
+)
+def test_collectors_read_both_days_without_errors(offline, chosen, found_on):
+    """첫 실행은 질의 5개, 다음 날은 이어지는 5개다.
+
+    §8.2 시나리오(음성 인식 프로필)는 두 날 모두 검색에서 §4.8 항목을 찾는다. 프로필이 없으면
+    둘째 날의 질의 5개에는 그 항목이 없다. 그때 지표를 잇는 것은 순환 갱신이다(§3.1).
+    """
     terms = scenario_terms(*chosen)
     offsets = {"github": 0, "huggingface": 0}
     for set_name in ("day1", "day2"):
@@ -125,7 +140,8 @@ def test_collectors_read_both_days_without_errors(offline, chosen):
                 details = collector.fetch_details(client, wanted, confirmed=names)
             assert found.error is None and found.resume_at is None
             assert details.error is None
-            assert set(wanted) <= {item.external_id for item in found.items}
+            if set_name in found_on or collector is huggingface:
+                assert set(wanted) <= {item.external_id for item in found.items}
             assert all(item.published_at and item.metrics for item in found.items)
             offsets[collector.SOURCE] = found.next_offset
 
@@ -179,6 +195,8 @@ def test_two_days_into_the_database(offline):
 def test_four_sources_day1_then_day2(offline):
     """`run_cycle()`로 네 출처를 이틀 수집한다. 비공개 저장소는 어디에도 남지 않는다."""
     conn = connect()
+    with conn:
+        seed._profile(conn, "mac")
     seen = {}
     for set_name in ("day1", "day2"):
         offline(set_name)
