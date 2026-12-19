@@ -261,3 +261,20 @@ def test_preserve_scope_of_performance_and_training(
 ):
     assert not check(overstatement, source, lang, feature=True)
     assert check(qualified, source, lang, feature=True)
+
+
+def test_training_languages_do_not_imply_translation_support():
+    data = {
+        "purpose": {
+            "text": "다국어 모델은 음성 인식과 번역을 수행합니다.",
+            "evidence": [1],
+        },
+        "features": [],
+    }
+    lines = [
+        "The models were trained on either English-only or multilingual data.",
+        "Multilingual models were trained for speech recognition and translation.",
+    ]
+    assert not verified(data, lines, "ko")
+    data["purpose"]["evidence"].append(2)
+    assert verified(data, lines, "ko")

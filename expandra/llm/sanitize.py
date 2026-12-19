@@ -162,6 +162,7 @@ _LANGUAGE_SUPPORT = re.compile(
     r"\bsupports? (?:multiple languages|multilingual)\b|(?:다국어|여러 언어|다양한 언어)를?\s*지원",
     re.I,
 )
+_TRANSLATE = re.compile(r"\btranslat\w*\b|번역", re.I)
 _LANGUAGE_SPLIT = re.compile(r"\benglish[- ]only\b|영어(?:만| 전용)", re.I)
 _FRAGMENT = re.compile(r"\b(?:is|are|was|were|using|with|for|the|of)$", re.I)
 
@@ -230,11 +231,12 @@ def _quantities(value):
 def _lost_condition(text, cited):
     """조건이 붙은 성능 주장을 무조건적인 특성으로 바꿨는지 검사한다."""
     # 학습 데이터의 언어 구분만으로 모든 모델의 다국어 지원을 추론할 수 없다.
-    if _LANGUAGE_SUPPORT.search(text) and any(
-        _LANGUAGE_SPLIT.search(line) for line in cited
-    ):
-        if not any(_LANGUAGE_SUPPORT.search(line) for line in cited):
-            return True
+    if any(_LANGUAGE_SPLIT.search(line) for line in cited):
+        for capability in (_LANGUAGE_SUPPORT, _TRANSLATE):
+            if capability.search(text) and not any(
+                capability.search(line) for line in cited
+            ):
+                return True
     for line in cited:
         if (
             _EFFECTIVE.search(text)
