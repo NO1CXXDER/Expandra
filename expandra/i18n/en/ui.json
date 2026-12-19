@@ -4,5 +4,16 @@
   "ui.trends.help": "Rank technologies that match your interests.",
   "ui.trends.limit_help": "Number of technologies to show",
   "ui.show.help": "Show compatibility, setup instructions and a summary for one technology.",
-  "ui.show.id_help": "Technology ID"
+  "ui.show.id_help": "Technology ID",
+  "ui.rank.fields": "Matching fields · {values}",
+  "ui.rank.keywords": "Matching custom keywords · {values}",
+  "ui.rank.language": "Matching Hugging Face language tags · {values}",
+  "ui.rank.unconfirmed": "Requested language tags not found",
+  "ui.rank.any": "No language preference",
+  "ui.rank.neutral": "No Hugging Face entry, language score 0.5",
+  "ui.rank.check": "Cumulative downloads decreased and need verification",
+  "ui.rank.growth": "{source} growth percentile {value}",
+  "ui.rank.popularity": "Observing · using {source} popularity percentile {value}",
+  "ui.rank.observing": "Observing · no primary value, growth score 0",
+  "ui.rank.no_metric": "No metric · growth score 0"
 }
