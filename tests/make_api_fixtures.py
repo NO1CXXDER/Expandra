@@ -46,8 +46,10 @@ TASKS = ("text-generation", "automatic-speech-recognition")
 GITHUB_ROWS = 10
 HF_ROWS = 17
 
-# §4.8의 GitHub 항목. 한 실행은 질의 5개만 쓰고 `speech-recognition` 질의는 두 번째 실행에야
-# 나간다. 첫 실행(day1)에서도 찾도록 Topic이 달라도 `llm` 질의의 응답에 함께 넣는다.
+# §4.8의 GitHub 항목. 한 실행은 질의 5개만 쓴다. 프로필이 없으면 `speech-recognition` 질의가
+# 나가지 않으므로, 첫 실행(day1)에서 찾도록 Topic이 달라도 `llm` 질의의 응답에 함께 넣는다.
+# 음성 인식 프로필의 용어를 §4.4의 순서(고른 분야가 먼저)로 받으면, 첫 실행은
+# `speech-recognition` 질의로, 둘째 실행은 `llm` 키워드 질의로 찾는다(§3.1 "검색 질의").
 PLANTED = ("ko-asr", "linux-only-asr", "injected-asr")
 
 # 비공개 저장소. 수집기가 버려야 하므로 DB에 들어가면 안 된다.

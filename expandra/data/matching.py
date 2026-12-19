@@ -20,9 +20,9 @@ def _keyword_pattern(term: str) -> re.Pattern[str]:
     if last.isascii() and last.isalpha() and len(last) > 1:
         if last.endswith("y") and last[-2] not in "aeiou":
             variants.append(term[:-1] + "ies")
-        elif last.endswith(("ch", "sh", "ss", "x", "z")):
+        elif last.endswith(("ch", "sh", "s", "x", "z")):
             variants.append(term + "es")
-        elif not last.endswith("s"):
+        else:
             variants.append(term + "s")
     alternatives = "|".join(map(re.escape, variants))
     return re.compile(rf"(?<!\w)(?:{alternatives}){_PARTICLE}(?!\w)")
@@ -61,15 +61,26 @@ def match_fields(
     title: str,
     tags: Iterable[str] = (),
     pipeline_tag: str | None = None,
+    summary: str | None = None,
 ) -> set[str]:
     """load_fields()로 한 번 읽은 사전을 여러 자료에 재사용한다.
 
     여러 분야에 공통인 작업이나 분류는 단독 근거로 쓰지 않는다. 제목·태그의
-    키워드나 고유한 출처별 분류로 뒷받침되는 분야만 각각 선택한다.
+    키워드와 고유한 출처별 분류를 보고, GitHub는 설명의 키워드도 본다.
     """
     fields = catalog["fields"]
     labels = tuple(tags)
+    if source == "huggingface":
+        # 작업 코드를 일반 키워드로 다시 읽으면 공통 작업도 특정 분야로 오인한다.
+        tasks = {
+            code.casefold() for field in fields.values() for code in field["hf_tasks"]
+        }
+        task = (pipeline_tag or "").strip()
+        task_codes = (task,) if task else labels
+        labels = tuple(label for label in labels if label.casefold() not in tasks)
     texts = [_normalize(text) for text in (title, *labels)]
+    if source == "github" and summary:
+        texts.append(_normalize(summary))
     result = {
         name
         for name, field in fields.items()
@@ -78,8 +89,9 @@ def match_fields(
     if source in {"github", "huggingface"}:
         # HF 모델 태그에도 분야를 특정할 수 있는 토픽(예: quantization)이 있다.
         result.update(_unique_fields(fields, "github_topics", labels))
-    if source == "huggingface" and pipeline_tag:
-        result.update(_unique_fields(fields, "hf_tasks", (pipeline_tag,)))
+    if source == "huggingface":
+        # 대표 작업이 없을 때만 태그에서 분야를 특정할 수 있는 작업명을 찾는다.
+        result.update(_unique_fields(fields, "hf_tasks", task_codes))
     if source == "arxiv":
         result.update(_unique_fields(fields, "arxiv_categories", labels))
     return result

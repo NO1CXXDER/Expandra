@@ -75,6 +75,18 @@ def test_five_valid_items_required_per_measure(db):
     assert results[waiting].score == 1
 
 
+def test_github_summary_completes_field_comparison_group(db):
+    tech = add(db, "demo", 5)
+    db.execute("UPDATE item SET summary = 'Speech-to-text' WHERE tech_id = ?", (tech,))
+    for stars in range(1, 5):
+        add(db, f"model-{stars}", stars, ["asr"])
+    add(db, "unrelated", 10)
+    result = analyze_growth(db)[tech]
+    assert result.comparisons[0].fields == ("speech-recognition",)
+    assert result.comparisons[0].size == 5
+    assert result.score == 1
+
+
 def test_distinct_groups_count_once(db):
     shared = ["llm", "rag"]
     first = add(db, "a", 40, [*shared, "asr", "tts"])

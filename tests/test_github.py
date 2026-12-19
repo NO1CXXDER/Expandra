@@ -129,6 +129,60 @@ def test_at_most_five_queries_and_rotation_continues():
     assert sent() == ["t2", "t0", "t1"]
 
 
+def query_names(found):
+    """질의 목록을 `topic:이름`, `"키워드"` 꼴로 줄인다."""
+    return [
+        q.params["q"].split(" is:public")[0].removesuffix(" in:name,description")
+        for q in github.build_queries(found)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("topics", "keywords", "expected"),
+    [
+        (["a", "b"], ["x", "y"], ["topic:a", '"x"', "topic:b", '"y"']),
+        (
+            ["a", "b", "c", "d"],
+            ["x"],
+            ["topic:a", '"x"', "topic:b", "topic:c", "topic:d"],
+        ),
+        (["a"], ["x", "y", "z"], ["topic:a", '"x"', '"y"', '"z"']),
+        (["a", "b"], [], ["topic:a", "topic:b"]),
+        ([], ["x", "y"], ['"x"', '"y"']),
+        ([], [], []),
+    ],
+)
+def test_topic_and_keyword_queries_alternate(topics, keywords, expected):
+    """Topic이 먼저고 하나씩 번갈아 놓는다. 한쪽이 끝나면 남은 쪽을 잇는다(§3.1)."""
+    assert query_names(terms(topics, keywords)) == expected
+
+
+def test_rejected_terms_leave_no_gap_in_the_alternation():
+    found = terms(["a", "two words", "b"], ["me@example.com", "x", "y"])
+    assert query_names(found) == ["topic:a", '"x"', "topic:b", '"y"']
+
+
+def test_first_run_asks_for_what_the_user_chose():
+    """§4.4의 순서(프로필 분야 → 사용자 키워드 → 기본 수집 분야 → ai_keywords)로 받은 용어면,
+    첫 실행의 질의 5개 가운데 4개가 프로필의 Topic과 키워드다."""
+    found = {
+        "github_topics": ["speech-recognition", "asr", "llm", "large-language-models"],
+        "hf_tasks": [],
+        "keywords": ["speech recognition", "speech-to-text", "meeting minutes", "llm"],
+    }
+    client, calls = make_client(lambda r: page(repo()))
+    result = github.search(client, found, 0)
+    sent = [c.url.params["q"].split(" is:public")[0] for c in calls]
+    assert sent == [
+        "topic:speech-recognition",
+        '"speech recognition" in:name,description',
+        "topic:asr",
+        '"speech-to-text" in:name,description',
+        "topic:llm",
+    ]
+    assert result.next_offset == 5
+
+
 def test_no_terms_sends_nothing():
     client, calls = make_client(lambda r: page(repo()))
     result = github.search(client, terms(), 3)

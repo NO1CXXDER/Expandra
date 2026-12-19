@@ -8,8 +8,8 @@ from expandra.refine.merge import normalize_url
 
 
 @pytest.mark.parametrize(
-    "q", ["llm", "speech recognition", "text-to-speech", "qwen3 4b v1.5"]
-)
+    "q", ["llm", "speech recognition", "text-to-speech", "qwen3 4b v1.5", ".net", "c", "4"]
+)  # fmt: skip
 def test_safe_query_ok(q):
     assert safe_query(q) == q
 
@@ -22,6 +22,12 @@ def test_safe_query_ok(q):
     ],
 )  # fmt: skip
 def test_safe_query_rejects(q):
+    assert safe_query(q) is None
+
+
+@pytest.mark.parametrize("q", ["-", ".", "--", "- .", ". - .", "-" * 50])
+def test_safe_query_rejects_punctuation_only(q):
+    """찾을 낱말이 없는 검색어는 보내지 않는다. `init --keyword -`처럼 들어올 수 있다."""
     assert safe_query(q) is None
 
 

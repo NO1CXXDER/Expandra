@@ -91,7 +91,7 @@ def _add(target: dict[str, None], values: list[str]) -> None:
 
 
 def search_terms(conn: sqlite3.Connection) -> dict[str, list[str]]:
-    """기본 분야 → 프로필 분야 → 사용자 키워드 → 기본 AI 키워드 순으로 합친다.
+    """프로필 분야 → 사용자 키워드 → 기본 분야 → 기본 AI 키워드 순으로 합친다.
 
     같은 종류 안에서는 소문자로 바꾼 첫 항목만 유지한다. 사용자 입력은
     keywords에만 넣으며 프로필이 없거나 읽기에 실패하면 기본값만 사용한다.
@@ -103,12 +103,17 @@ def search_terms(conn: sqlite3.Connection) -> dict[str, list[str]]:
         selected, keywords = _interests(conn)
         defaults = [name for name, field in fields.items() if field["default"]]
         names = [name.strip().lower() for name in selected]
-        for name in dict.fromkeys(defaults + names):
-            # 사전에서 사라진 분야 ID는 검색어나 분류 태그로 보내지 않는다.
-            if name in fields:
-                for key in TERM_KEYS:
-                    _add(terms[key], fields[name][key])
+
+        def add_fields(field_names: list[str]) -> None:
+            for name in dict.fromkeys(field_names):
+                # 사전에서 사라진 분야 ID는 검색어나 분류 태그로 보내지 않는다.
+                if name in fields:
+                    for key in TERM_KEYS:
+                        _add(terms[key], fields[name][key])
+
+        add_fields(names)
         _add(terms["keywords"], keywords)
+        add_fields(defaults)
         _add(terms["keywords"], catalog["ai_keywords"])
     except Exception:
         log.warning("검색 용어를 만들지 못했습니다.")
