@@ -1,0 +1,32 @@
+{
+ "_id": "000000000000000000000005",
+ "id": "expandra-fixture/tiny-asr-multi",
+ "likes": 35,
+ "downloads": 1200,
+ "downloadsAllTime": 1900,
+ "gated": false,
+ "createdAt": "2026-11-26T02:00:00.000Z",
+ "tags": [
+  "safetensors",
+  "automatic-speech-recognition",
+  "en",
+  "ko",
+  "ja",
+  "license:mit"
+ ],
+ "pipeline_tag": "automatic-speech-recognition",
+ "cardData": {
+  "license": "mit",
+  "language": [
+   "en",
+   "ko",
+   "ja"
+  ]
+ },
+ "safetensors": {
+  "parameters": {
+   "F16": 39000000
+  },
+  "total": 39000000
+ }
+}

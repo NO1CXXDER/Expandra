@@ -1,0 +1,30 @@
+{
+ "id": 900000007,
+ "name": "voice-diary",
+ "full_name": "expandra-fixture/voice-diary",
+ "private": false,
+ "visibility": "public",
+ "owner": {
+  "login": "expandra-fixture",
+  "type": "Organization"
+ },
+ "html_url": "https://github.com/expandra-fixture/voice-diary",
+ "description": "Offline voice diary with speech-to-text",
+ "fork": false,
+ "created_at": "2026-12-17T09:00:00Z",
+ "homepage": null,
+ "stargazers_count": 58,
+ "language": "Swift",
+ "forks_count": 2,
+ "archived": false,
+ "license": {
+  "key": "mit",
+  "name": "MIT",
+  "spdx_id": "MIT"
+ },
+ "topics": [
+  "speech-recognition",
+  "asr"
+ ],
+ "default_branch": "main"
+}

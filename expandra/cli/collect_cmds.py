@@ -1,22 +1,32 @@
-"""수집 명령(A): sync, watch. `watch`는 아직 명령 자리와 옵션 검사만 있다."""
+"""수집 명령(A): sync, watch."""
 
 import sqlite3
-from datetime import timedelta
 from typing import Annotated
 
 import typer
+from rich.console import Console
 
-from expandra.common.timeutil import parse_interval, parse_utc
+from expandra.common.timeutil import parse_interval
 from expandra.i18n import t
-from expandra.monitor.watch import RunReport, SourceReport, run_sync
+from expandra.monitor.alerts import alert_lines, load_alerts
+from expandra.monitor.loop import interrupted_lines, watch_loop
+from expandra.monitor.screen import NAMES, source_lines
+from expandra.monitor.watch import (
+    RunReport,
+    SourceReport,
+    last_run_id,
+    run_sync,
+    saved_interval,
+)
 from expandra.store.db import connect
 
-_NAMES = {
-    "github": "GitHub",
-    "huggingface": "Hugging Face",
-    "arxiv": "arXiv",
-    "hackernews": "Hacker News",
-}
+# Ctrl+C로 `sync`가 멈췄을 때의 종료 코드(128 + SIGINT)
+_INTERRUPTED = 130
+
+
+def _echo(line: str) -> None:
+    """Rich 마크업인 줄을 출력한다. 줄을 접거나 글 속의 `:smile:` 등을 바꾸지 않는다."""
+    Console().print(line, highlight=False, emoji=False, soft_wrap=True)
 
 
 def _check_interval(value: str | None) -> str | None:
@@ -25,54 +35,20 @@ def _check_interval(value: str | None) -> str | None:
     return value
 
 
-def _local(at: str | None) -> str:
-    """UTC 시각을 현지 시각으로 보인다(협업 문서 §4.1의 5번)."""
-    when = parse_utc(at) if at else None
-    if when is None:
-        return t("collect.sync.never")
-    return f"{when.astimezone():%Y-%m-%d %H:%M}"
-
-
-def _local_resume(at: str | None) -> str:
-    """재개 시각. 분까지만 보이므로, 이른 시각을 알리지 않게 올린다."""
-    when = parse_utc(at) if at else None
-    if when is None:
-        return t("collect.sync.never")
-    return f"{(when + timedelta(seconds=59)).astimezone():%Y-%m-%d %H:%M}"
-
-
 def _show_progress(
     conn: sqlite3.Connection, source: str, report: SourceReport | None
 ) -> None:
-    """출처 하나를 시작할 때와 끝낼 때 한 줄씩 보인다."""
-    name = _NAMES[source]
+    """출처 하나를 시작할 때와 끝낼 때 보인다."""
     if report is None:
         key = "start_slow" if source == "hackernews" else "start"
-        typer.echo(t(f"collect.sync.{key}", source=name))
+        _echo(t(f"collect.sync.{key}", source=NAMES[source]))
         return
-    key = f"collect.sync.source_{report.state}"
-    if report.state == "partial" and not report.limited:
-        key = "collect.sync.source_partial_error"
-    typer.echo(
-        t(
-            key,
-            source=name,
-            count=report.saved,
-            resume=_local_resume(report.resume_at),
-            error=report.error,
-        )
-    )
-    if report.state in ("failed", "waiting"):
-        # 실패한 출처는 마지막 성공 시각과 기존 자료를 보인다(§3.1 "출처 장애").
-        kept = conn.execute(
-            "SELECT count(*) FROM item WHERE source = ?", (source,)
-        ).fetchone()[0]
-        key = "collect.sync.kept" if kept else "collect.sync.kept_none"
-        typer.echo(t(key, last=_local(report.last_success_at), count=kept))
+    for line in source_lines(conn, report):
+        _echo(line)
 
 
 def _show_summary(report: RunReport) -> None:
-    typer.echo(
+    _echo(
         t(
             f"collect.sync.done_{report.status}",
             count=sum(source.saved for source in report.sources),
@@ -86,13 +62,22 @@ def register(app: typer.Typer) -> None:
     def sync() -> None:
         conn = connect()
         try:
-            report = run_sync(conn, lambda *step: _show_progress(conn, *step))
+            before = last_run_id(conn)
+            try:
+                report = run_sync(conn, lambda *step: _show_progress(conn, *step))
+            except KeyboardInterrupt:
+                for line in interrupted_lines(conn, before):
+                    _echo(line)
+                typer.echo(t("collect.sync.stopped"), err=True)
+                raise typer.Exit(_INTERRUPTED) from None
+            if report is None:
+                typer.echo(t("collect.sync.locked"), err=True)
+                raise typer.Exit(1)
+            _show_summary(report)
+            for line in alert_lines(load_alerts(conn, report.run_id)):
+                _echo(line)
         finally:
             conn.close()
-        if report is None:
-            typer.echo(t("collect.sync.locked"), err=True)
-            raise typer.Exit(1)
-        _show_summary(report)
         if report.status == "failed":
             raise typer.Exit(2)
 
@@ -108,4 +93,13 @@ def register(app: typer.Typer) -> None:
             ),
         ] = None,
     ) -> None:
-        typer.echo(t("collect.cli.not_ready", command="watch"))
+        conn = connect()
+        try:
+            # --interval은 이번 실행에만 쓴다. 저장한 값은 바꾸지 않는다(§3.1).
+            minutes = parse_interval(interval) if interval else saved_interval(conn)
+            if minutes is None:
+                typer.echo(t("collect.watch.no_interval"), err=True)
+                raise typer.Exit(1)
+            watch_loop(conn, minutes, _echo)
+        finally:
+            conn.close()
