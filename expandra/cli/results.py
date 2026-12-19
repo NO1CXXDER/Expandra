@@ -33,7 +33,7 @@ CONDITIONS = ("os", "memory", "accelerator", "remote_api")
 
 def text(value: str) -> str:
     # Rich의 이스케이프를 평문으로 풀어 명령과 대괄호를 그대로 출력한다.
-    return render(for_terminal(clean(str(value)))).plain
+    return render(for_terminal(clean(str(value))), emoji=False).plain
 
 
 def line(value: str) -> str:
@@ -110,12 +110,18 @@ def metrics(item):
     for name, m in item.metrics.items():
         label = METRICS[name]
         value = f"{m.current:,}" if m.current is not None else "—"
-        if m.status == Status.MEASURED:
+        if (
+            m.status in (Status.MEASURED, Status.CHECK)
+            and m.delta is not None
+            and m.seconds is not None
+        ):
             delta = t(
                 "ui.result.delta",
                 delta=f"{m.delta:+,}",
                 hours=f"{m.seconds / 3600:.2f}".rstrip("0").rstrip("."),
             )
+            if m.status == Status.CHECK:
+                delta += " · " + t("ui.result.check")
         else:
             delta = t("ui.result." + m.status.value)
         parts.append(f"{label} {value} ({delta})")
@@ -139,7 +145,9 @@ def trends(conn, limit):
         typer.echo(
             f"\n{pos}. {line(match.name)}  ·  ID {row.tech_id}  ·  {float(row.score):.2f}"
         )
-        typer.echo("   " + " / ".join(render(s).plain for s in reasons(row)))
+        typer.echo(
+            "   " + " / ".join(render(s, emoji=False).plain for s in reasons(row))
+        )
         typer.echo("   " + "   ".join(conditions(row.candidate.requirements)))
         for item in row.growth.items:
             typer.echo(f"   {NAMES[item.source]}  {metrics(item)}")

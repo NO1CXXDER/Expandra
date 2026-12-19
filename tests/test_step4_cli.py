@@ -9,10 +9,11 @@ import seed
 from typer.testing import CliRunner
 
 from expandra import cli
-from expandra.cli.results import link
+from expandra.cli.results import link, metrics
 from expandra.guide.extract import extract
 from expandra.i18n import set_lang
 from expandra.store.db import connect
+from expandra.trend.change import Change, Status
 from expandra.trend.growth import analyze_growth
 
 
@@ -100,6 +101,52 @@ def test_guide_keeps_code_and_drops_hidden_text():
     assert data["install"].removed
     assert data["example"].body == "run"
     assert "verify" not in data
+
+
+@pytest.mark.parametrize(
+    ("lang", "warning"), [("ko", "보이지 않는 문자"), ("en", "invisible characters")]
+)
+def test_show_preserves_os_headings_and_literal_code(db, lang, warning):
+    no_profile(db)
+    tech = key(db, "ko-asr")
+    body = (
+        '## Installation\n### **Windows**\n~~~sh\n  echo ":rocket:" [red]\n~~~\n'
+        "### [macOS](https://invalid.example)\n~~~sh\nmac-\u200bdemo\n~~~"
+    )
+    with db:
+        db.execute(
+            "UPDATE document SET body=? WHERE kind='readme' AND item_id IN "
+            "(SELECT id FROM item WHERE tech_id=?)",
+            (body, tech),
+        )
+    out = invoke("show", tech, lang=lang)
+    assert '### Windows\n  echo ":rocket:" [red]\n### macOS\nmac-demo' in out
+    assert warning in out
+    assert "invalid.example" not in out and "\u200b" not in out
+
+
+def test_guide_skips_empty_subheadings_and_stops_at_next_section():
+    body = "## Setup\n### Empty\n### Linux\n#### CPU\nrun\n## Other\nskip"
+    assert extract(body)["install"].body == "### Linux\n#### CPU\nrun"
+    assert not extract("## Installation\n### Windows\n## Other\nskip")
+
+
+@pytest.mark.parametrize(
+    ("lang", "change", "warning"),
+    [
+        ("ko", "21시간 동안 -10", "확인 필요"),
+        ("en", "-10 in 21h", "Needs verification"),
+    ],
+)
+def test_decreasing_downloads_show_actual_change_and_warning(lang, change, warning):
+    set_lang(lang)
+    drop = Change(
+        current=90, previous=100, seconds=21 * 3600, delta=-10, status=Status.CHECK
+    )
+    item = SimpleNamespace(metrics={"downloads_total": drop}, downloads_30d=1400)
+    out = metrics(item)
+    assert "Downloads 90" in out and change in out and warning in out
+    assert "1,400" in out
 
 
 def test_trend_display_contract(db, monkeypatch):

@@ -32,6 +32,7 @@ def extract(body: str) -> dict[str, Excerpt]:
     sections = {}
     active = None
     depth = 0
+    pending = {}
     tokens = _MD.parse(body)
     for index, token in enumerate(tokens):
         if token.type == "heading_open" and token.level == 0:
@@ -42,10 +43,12 @@ def extract(body: str) -> dict[str, Excerpt]:
             if section or level <= depth:
                 active = section
                 depth = level
+                pending.clear()
+            else:
+                # 본문이 없는 소제목은 다음 운영체제의 명령에 붙이지 않는다.
+                pending = {k: v for k, v in pending.items() if k < level}
         elif active and token.type in {"fence", "code_block", "inline"}:
             if token.type == "inline":
-                if tokens[index - 1].type == "heading_open":
-                    continue
                 content = "".join(
                     c.content
                     if c.type in {"text", "code_inline"}
@@ -54,10 +57,19 @@ def extract(body: str) -> dict[str, Excerpt]:
                     else ""
                     for c in token.children
                 )
+                prev = tokens[index - 1]
+                if prev.type == "heading_open":
+                    level = int(prev.tag[1:])
+                    if prev.level == 0 and level > depth and content.strip():
+                        pending[level] = "#" * level + " " + content
+                    continue
             else:
                 content = token.content.removesuffix("\n")
             if content.strip():
-                sections.setdefault(active, []).append(content)
+                parts = sections.setdefault(active, [])
+                parts.extend(pending.values())
+                pending.clear()
+                parts.append(content)
     result = {}
     for key, parts in sections.items():
         raw = "\n".join(parts)

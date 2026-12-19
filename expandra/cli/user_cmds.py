@@ -1,4 +1,4 @@
-"""사용자 명령(B): init, trends, show. init은 별도 단계에서 구현한다."""
+"""사용자 명령(B): init, trends, show."""
 
 from contextlib import closing
 from typing import Annotated
