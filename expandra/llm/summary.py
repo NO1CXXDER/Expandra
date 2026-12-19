@@ -118,9 +118,9 @@ def summarize(conn, key, items, emit):
     emit(t("ui.result.verified"))
     purpose = data["purpose"]
     claims = data["features"]
-    # 용도 미기재는 상태 안내다. 임의의 문장을 '없음'의 근거처럼 인용하지 않는다.
+    # 모델이 용도를 놓칠 수도 있다. 원문에 없다고 단정하거나 임의의 근거를 붙이지 않는다.
     if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
-        emit(client.UNKNOWN_PURPOSE[lang])
+        emit(t("ui.result.purpose_unconfirmed"))
     else:
         claims = [purpose, *claims]
     seen = set()

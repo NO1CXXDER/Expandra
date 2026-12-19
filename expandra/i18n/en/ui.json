@@ -39,6 +39,7 @@
   "ui.result.hidden": "Warning · invisible characters were removed.",
   "ui.result.working": "Generating a local summary…",
   "ui.result.verified": "Summary · evidence references verified",
+  "ui.result.purpose_unconfirmed": "The model could not identify the purpose. Check the source.",
   "ui.result.rejected": "Evidence verification failed · source excerpt",
   "ui.result.suspicious": "Suspicious instructions detected · source excerpt",
   "ui.result.fallback": "Local summary unavailable. Showing a source excerpt.",

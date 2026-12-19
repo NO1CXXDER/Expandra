@@ -176,7 +176,10 @@ def test_unspecified_purpose_has_no_arbitrary_citation(db, monkeypatch, lang):
     )
     monkeypatch.setattr(summary, "_generate", generate)
     for _ in range(2):
-        out = render(db, "Demo project. Requires 8 GB RAM.")
-        assert client.UNKNOWN_PURPOSE[lang] in out
+        out = render(
+            db, "This tool transcribes Korean speech offline. Requires 8 GB RAM."
+        )
+        assert client.UNKNOWN_PURPOSE[lang] not in out
+        assert t("ui.result.purpose_unconfirmed") in out
         assert "[1]" not in out and "[2] Requires 8 GB RAM." in out
     assert generate.call_count == 1
