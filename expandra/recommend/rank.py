@@ -6,7 +6,7 @@ from fractions import Fraction
 
 from expandra.common.text import for_terminal
 from expandra.data.fields import load_fields
-from expandra.i18n import get_lang, t
+from expandra.i18n import SOURCE_NAMES, get_lang, t
 from expandra.recommend.relevance import Candidate, candidates
 from expandra.trend.change import Status
 from expandra.trend.growth import Growth, Mode, analyze_growth
@@ -84,7 +84,7 @@ def reasons(row: Recommendation) -> tuple[str, ...]:
         parts.append(
             t(
                 f"ui.rank.{growth.mode.value}",
-                source=growth.selected.source,
+                source=SOURCE_NAMES[growth.selected.source],
                 value=f"{float(growth.score) * 100:.1f}",
             )
         )
