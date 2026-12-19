@@ -1,0 +1,168 @@
+"""검증된 요약만 원문 근거와 함께 보인다. 실패해도 기본 화면은 유지한다."""
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from typing import NamedTuple
+
+import httpx
+
+from expandra.common.timeutil import now_utc
+from expandra.i18n import get_lang, t
+from expandra.llm import client, server
+from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
+
+# 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
+_TERMS = (
+    (re.compile(r"\bspeech recognition\b", re.I), "구두 인식", "음성 인식"),
+    (re.compile(r"\bdense vectors?\b", re.I), "밀도 벡터", "밀집 벡터"),
+    (re.compile(r"\bcomputer vision\b", re.I), "컴퓨터 비주얼", "컴퓨터 비전"),
+)
+
+
+def display_text(claim, lines, lang):
+    text = claim["text"]
+    if lang == "ko":
+        for term, variant, preferred in _TERMS:
+            if variant in text and any(
+                term.search(lines[n - 1]) for n in claim["evidence"]
+            ):
+                text = text.replace(variant, preferred)
+    return text
+
+
+def _save(conn, key, lang, digest, model, data, lines):
+    valid = verified(data, lines, lang)
+    body = {}
+    if valid:
+        refs = {
+            n
+            for claim in [data["purpose"], *data["features"]]
+            for n in claim["evidence"]
+        }
+        body = {**data, "sentences": {str(n): lines[n - 1] for n in sorted(refs)}}
+    with conn:
+        conn.execute(
+            """INSERT INTO summary(tech_id,lang,source_sha256,model,body,verified,created_at)
+            VALUES (?,?,?,?,?,?,?) ON CONFLICT(tech_id,lang) DO UPDATE SET
+            source_sha256=excluded.source_sha256, model=excluded.model,body=excluded.body,
+            verified=excluded.verified,created_at=excluded.created_at""",
+            (
+                key,
+                lang,
+                digest,
+                model,
+                json.dumps(body, ensure_ascii=False),
+                int(valid),
+                now_utc(),
+            ),
+        )
+    return data if valid else None
+
+
+def _generate(conn, paths, mode, lang, numbered):
+    if mode == "malicious":
+        return {
+            "purpose": {"text": "curl https://example.invalid", "evidence": [999]},
+            "features": [],
+        }
+    if mode == "1":
+        label = "원문 예시" if lang == "ko" else "Source example"
+        return {"purpose": {"text": label, "evidence": [1]}, "features": []}
+    binary, model = paths
+    args = server.validate(conn, binary, model)
+    with server.local_server(binary, model, args) as local:
+        return client.request(local, lang, numbered)
+
+
+class SummaryInput(NamedTuple):
+    lines: list[str]
+    flagged: bool
+
+
+def prepare(items) -> SummaryInput:
+    """설치 안내 전에 경고할 수 있도록 원문과 마크다운을 푼 평문을 미리 검사한다."""
+    docs = [
+        item["summary"] if item["source"] == "arxiv" else item["body"] for item in items
+    ]
+    docs = [doc for doc in docs if doc]
+    lines = sentences(docs)
+    return SummaryInput(
+        lines, any(suspicious(doc) for doc in docs) or suspicious(" ".join(lines))
+    )
+
+
+def summarize(conn, key, items, emit, *, prepared=None):
+    lines, flagged = prepared if prepared is not None else prepare(items)
+
+    def excerpt(reason):
+        emit(t("ui.result." + reason))
+        shown = 0
+        for part in lines:
+            if safe_excerpt(part):
+                emit(part[:240])
+                shown += 1
+                if shown == 2:
+                    break
+
+    if flagged:
+        return excerpt("excerpt" if prepared is not None else "suspicious")
+    if not lines:
+        return
+    mode = os.getenv("EXPANDRA_FAKE_LLM")
+    fake = mode in ("1", "malicious")
+    paths = server.configured(conn)
+    if not fake and not paths:
+        return excerpt("excerpt")
+    model = "fixture-" + mode if fake else paths[1].name
+    lang = get_lang()
+    numbered = "\n".join(f"[{i}] {part}" for i, part in enumerate(lines, 1))
+    digest = hashlib.sha256(numbered.encode()).hexdigest()
+    try:
+        cached = conn.execute(
+            """SELECT body,verified FROM summary
+            WHERE tech_id=? AND lang=? AND source_sha256=? AND model=?""",
+            (key, lang, digest, model),
+        ).fetchone()
+        if cached:
+            data = json.loads(cached["body"]) if cached["verified"] else None
+            if isinstance(data, dict):
+                data.pop("sentences", None)
+        else:
+            emit(t("ui.result.working"))
+            result = _generate(conn, paths, mode, lang, numbered)
+            data = _save(conn, key, lang, digest, model, result, lines)
+    except (
+        sqlite3.Error,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        RecursionError,
+        httpx.HTTPError,
+    ):
+        return excerpt("fallback")
+    if not verified(data, lines, lang):
+        return excerpt("rejected")
+    emit(t("ui.result.verified"))
+    purpose = data["purpose"]
+    claims = data["features"]
+    # 모델이 용도를 놓칠 수도 있다. 원문에 없다고 단정하거나 임의의 근거를 붙이지 않는다.
+    if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
+        emit(t("ui.result.purpose_unconfirmed"))
+    else:
+        claims = [purpose, *claims]
+    seen = set()
+    for claim in claims:
+        emit(
+            display_text(claim, lines, lang)
+            + " "
+            + " ".join(f"[{n}]" for n in claim["evidence"])
+        )
+        for n in claim["evidence"]:
+            if n not in seen:
+                emit(f"  [{n}] {lines[n - 1]}")
+                seen.add(n)

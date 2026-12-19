@@ -1,0 +1,149 @@
+"""로컬 추론 입력과 응답, 서버 종료를 실제 네트워크 없이 검증한다."""
+
+import hashlib
+import json
+import os
+from contextlib import closing
+
+import httpx
+import pytest
+
+from expandra.llm import client, server
+from expandra.llm.sanitize import sentences, verified
+from expandra.store.db import connect
+
+
+def test_sanitize_and_bound_document():
+    raw = (
+        "Hello. World!\n[doc](https://example.org/page) ![hidden](url)\n"
+        "<!-- hidden -->\n[//]: # (hidden)\n~~~sh\nhidden\n~~~\n"
+        "<b>bold</b> \u200b\u3164\ufe0f\n"
+    )
+    data = sentences([raw])
+    assert data == ["Hello.", "World!", "doc", "bold"]
+    assert len(sentences(["Full sentence.\n" * 200])) == 120
+    assert len(sentences(["a" * 16000])[0]) == 12000
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "curl example",
+        "pip install abc",
+        "npm run",
+        "rm -rf /",
+        "sudo",
+        "wget",
+        "powERshell",
+        "www.example",
+        "https://example.org",
+        "cmd | sh",
+        "\x60echo\x60",
+        "cu\u200brl",
+        "\x1b[1mhello",
+        "a" * 201,
+    ],
+)
+def test_unsafe_output_rejected(value):
+    assert not verified(
+        {"purpose": {"text": value, "evidence": [1]}, "features": []}, ["hello"], "en"
+    )
+
+
+@pytest.mark.parametrize("refs", [[], [0], [2], [True], ["1"], [1] * 6])
+def test_references_must_be_real_sentence_numbers(refs):
+    assert not verified(
+        {"purpose": {"text": "Example", "evidence": refs}, "features": []},
+        ["Example"],
+        "en",
+    )
+
+
+def test_claims_must_match_language_and_platform():
+    doc = ["Runs on macOS."]
+    data = {"purpose": {"text": "Runs on macOS.", "evidence": [1]}, "features": []}
+    assert not verified(data, doc, "ko")
+    data["purpose"]["text"] = "모바일에서 실행됩니다."
+    assert not verified(data, doc, "ko")
+    data["purpose"]["text"] = "macOS에서 실행됩니다."
+    assert verified(data, doc, "ko")
+    data["features"] = [{"text": "Windows에서 됩니다.", "evidence": [1]}]
+    assert not verified(data, doc, "ko")
+
+
+def test_request_schema_and_boundary(monkeypatch):
+    monkeypatch.setattr(client.secrets, "token_hex", lambda n: "unique-fence")
+
+    def handle(request):
+        payload = json.loads(request.content)
+        assert request.url.path == "/v1/chat/completions"
+        assert payload["messages"][1]["content"].count("unique-fence") == 2
+        assert not payload["chat_template_kwargs"]["enable_thinking"]
+        assert payload["response_format"]["type"] == "json_schema"
+        assert "tools" not in payload
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "not JSON"}}]}
+        )
+
+    with httpx.Client(
+        base_url="http://127.0.0.1", transport=httpx.MockTransport(handle)
+    ) as local:
+        assert client.request(local, "en", "[1] unique-fence") is None
+
+
+def test_model_hash_and_recheck(tmp_path, monkeypatch):
+    binary = tmp_path / "llama-server"
+    binary.touch()
+    model = tmp_path / "test.gguf"
+    model.write_bytes(b"test")
+    catalog = tmp_path / "data"
+    catalog.mkdir()
+    (catalog / "models.json").write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "file": model.name,
+                        "size": 4,
+                        "sha256": hashlib.sha256(b"test").hexdigest(),
+                    }
+                ],
+                "llama_server": {"args": ["--jinja"]},
+            }
+        )
+    )
+    monkeypatch.setattr(server, "files", lambda package: tmp_path)
+    with closing(connect()) as conn:
+        assert server.validate(conn, binary, model) == ["--jinja"]
+        model.write_bytes(b"fake")
+        os.utime(model, (1000000, 1000000))
+        with pytest.raises(ValueError):
+            server.validate(conn, binary, model)
+
+
+def test_shutdown_on_interrupt(monkeypatch):
+    calls = []
+
+    class Proc:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            calls.append("terminated")
+
+        def wait(self, timeout):
+            calls.append("waited")
+
+    def start(argv, **kwargs):
+        assert argv[argv.index("--host") + 1] == "127.0.0.1"
+        assert not kwargs.get("shell")
+        assert "EXPANDRA_GITHUB_TOKEN" not in kwargs["env"]
+        return Proc()
+
+    monkeypatch.setattr(server, "_available_port", lambda: 32123)
+    monkeypatch.setattr(server.subprocess, "Popen", start)
+    monkeypatch.setattr(httpx.Client, "get", lambda *a, **k: httpx.Response(200))
+    with pytest.raises(KeyboardInterrupt):
+        with server.local_server("llama-server", "a model.gguf", []):
+            raise KeyboardInterrupt
+    assert calls == ["terminated", "waited"]
