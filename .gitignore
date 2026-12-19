@@ -6,6 +6,7 @@ desktop.ini
 # Python
 __pycache__/
 .venv/
+.local-dev/
 .pytest_cache/
 .ruff_cache/
 dist/
@@ -13,9 +14,14 @@ build/
 
 # 비밀값 / secrets
 .env
+.env.*
+!.env.example
 
 # 데이터 / data
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite*
 .expandra/
 sync.lock
