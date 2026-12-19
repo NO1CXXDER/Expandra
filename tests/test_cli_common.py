@@ -13,9 +13,9 @@ from rich.cells import cell_len
 from typer.testing import CliRunner
 
 from expandra import cli
-from expandra.cli.usage import LocalizedGroup
+from expandra.cli.usage import LocalizedGroup, usage_message
 from expandra.collect.http import safe_query
-from expandra.i18n import set_lang
+from expandra.i18n import set_lang, t
 
 # Typer와 Click이 영어로만 내는 말. 한국어 화면에 나오면 안 된다.
 ENGLISH = (
@@ -188,17 +188,66 @@ def test_mistyped_command_gets_a_suggestion(lang):
     assert "zzzz" in other and "비슷한" not in other and "Did you mean" not in other
 
 
-def test_values_rejected_by_our_own_checks_keep_their_message():
-    text = invoke("ko", "watch", "--interval", "5s", code=2)
-    assert text.startswith("--interval: 탐색 주기 형식이 잘못되었습니다: 5s.")
-    text = invoke("en", "watch", "--interval", "5s", code=2)
-    assert text.startswith("--interval: Invalid scan interval: 5s.")
-    set_lang("ko")
+def run_app(lang, args):
+    """`--lang`을 따로 붙이지 않고 준 인자 그대로 실행한다."""
+    set_lang(lang)
     app = cli.create_app()
     cli.register_commands(app)
-    result = CliRunner().invoke(app, ["--lang", "xx", "sync"])
+    return CliRunner().invoke(app, args)
+
+
+@pytest.mark.parametrize(
+    ("lang", "start", "units", "example"),
+    [
+        (
+            "ko",
+            "--interval: 탐색 주기 형식이 잘못되었습니다: 5s.",
+            "m(분) 또는 h(시간)",
+            "예: 15m, 2h",
+        ),
+        (
+            "en",
+            "--interval: Invalid scan interval: 5s.",
+            "m (minutes) or h (hours)",
+            "e.g. 15m, 2h",
+        ),
+    ],
+)
+def test_rejected_interval_shows_the_whole_guidance(lang, start, units, example):
+    first, hint = invoke(lang, "watch", "--interval", "5s", code=2).splitlines()
+    assert first == "--interval: " + t("collect.watch.bad_interval", value="5s")
+    assert first.startswith(start) and units in first and first.endswith(example)
+    assert "watch --help" in hint
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+def test_only_the_typed_value_is_shortened_in_our_own_messages(lang):
+    first = invoke(lang, "watch", "--interval", "9" * 10_000 + "s", code=2)
+    first = first.splitlines()[0]
+    assert "9" * 80 + "…" in first and "9" * 81 not in first
+    assert first.endswith("15m, 2h")
+    first = invoke(lang, "watch", "--interval", "5\x1b[31ms\x07\n7", code=2)
+    assert "\x1b" not in first and "\x07" not in first
+    assert first.splitlines()[0].endswith("15m, 2h") and len(first.splitlines()) == 2
+
+
+@pytest.mark.parametrize(
+    ("lang", "start"),
+    [
+        ("ko", "--lang: 화면 언어는 ko 또는 en입니다: "),
+        ("en", "--lang: Display language must be ko or en: "),
+    ],
+)
+def test_rejected_language_keeps_its_message(lang, start):
+    result = run_app(lang, ["--lang", "xx", "sync"])
     assert result.exit_code == 2
-    assert "화면 언어는 ko 또는 en" in result.output
+    assert result.output.splitlines()[0] == start + "xx"
+    result = run_app(lang, ["--lang", "x" * 10_000, "sync"])
+    assert result.exit_code == 2
+    assert result.output.splitlines()[0] == start + "x" * 80 + "…"
+    result = run_app(lang, ["--lang", "x\x1b[31mx\x07", "sync"])
+    assert result.exit_code == 2
+    assert result.output.splitlines()[0] == start + "xx"
 
 
 def test_typed_control_characters_are_not_echoed():
@@ -213,6 +262,9 @@ def test_long_input_is_shortened():
     assert "x" * 80 + "…" in text and "x" * 81 not in text
     text = invoke("ko", "sync", "--" + "y" * 10_000, code=2)
     assert "y" * 81 not in text
+    # Click이 만든 문장은 친 값이 어디에 들었는지 알 수 없다. 문장째로 줄인다.
+    text = usage_message(typer.BadParameter("'" + "z" * 10_000 + "' is not valid."))
+    assert text == "'" + "z" * 79 + "…"
 
 
 @pytest.mark.parametrize("lang", ["ko", "en"])
@@ -221,6 +273,34 @@ def test_empty_command_name(lang):
     assert ("없는 명령" if lang == "ko" else "No such command") in text
     if lang == "ko":
         assert no_english(text) == []
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+@pytest.mark.parametrize(("args", "name"), [(["-"], "-"), (["--", "--"], "--")])
+def test_command_names_made_of_hyphens(lang, args, name):
+    result = run_app(lang, args)
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        t("collect.cli.no_command", name=name),
+        t("collect.cli.help_hint", command="root --help"),
+    ]
+    assert "No such command '" not in result.stderr
+    if lang == "ko":
+        assert no_english(result.stderr) == []
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+def test_options_and_the_separator_still_work(lang):
+    # `--` 뒤의 명령은 그대로 실행되고, 옵션처럼 생긴 이름은 없는 옵션으로 알린다.
+    assert run_app(lang, ["--", "sync", "--help"]).exit_code == 0
+    assert run_app(lang, ["--lang", lang, "--", "watch", "--help"]).exit_code == 0
+    result = run_app(lang, ["--", "--foo"])
+    assert result.exit_code == 2
+    assert result.stderr.splitlines()[0] == t("collect.cli.no_option", name="--foo")
+    result = run_app(lang, ["--", "-x"])
+    assert result.exit_code == 2
+    assert result.stderr.splitlines()[0] == t("collect.cli.no_option", name="-x")
 
 
 def test_usage_errors_go_to_stderr():

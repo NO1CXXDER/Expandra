@@ -38,10 +38,24 @@ class NoSuchCommand(click_errors.UsageError):
         self.similar = similar
 
 
+def _one_line(value: object) -> str:
+    return " ".join(strip_control(str(value)).split())
+
+
 def _typed(value: object) -> str:
     """사용자가 친 값을 한 줄로 보인다. ANSI와 제어 문자는 지우고, 길면 줄인다(§5.1)."""
-    text = " ".join(strip_control(str(value)).split())
+    text = _one_line(value)
     return text if len(text) <= _TYPED_MAX else text[:_TYPED_MAX] + "…"
+
+
+class BadValue(click_errors.BadParameter):
+    """우리 검사(callback)가 거절한 값. `key`는 `{value}`가 든 문자열 키다.
+
+    문장은 고른 언어로 만들고, 친 값만 정리하고 줄여서 넣는다. 안내는 자르지 않는다.
+    """
+
+    def __init__(self, key: str, value: object) -> None:
+        super().__init__(t(key, value=_typed(value)))
 
 
 def _param_name(param: object) -> str:
@@ -70,9 +84,10 @@ def usage_message(exc: click_errors.UsageError) -> str:
         key = "missing_argument" if kind == "argument" else "missing_option"
         return t(f"collect.cli.{key}", name=_param_name(exc.param))
     if isinstance(exc, click_errors.BadParameter):
-        # 우리 검사(callback)가 낸 문장은 이미 고른 언어다.
         name = _param_name(exc.param) if exc.param is not None else ""
-        error = _typed(exc.message)
+        # 우리 문장은 친 값을 이미 줄였다. Click의 문장은 값이 통째로 들어 있어 여기서 줄인다.
+        own = isinstance(exc, BadValue)
+        error = _one_line(exc.message) if own else _typed(exc.message)
         return t("collect.cli.bad_value", name=name, error=error) if name else error
     extra = _EXTRA_ARGS.match(exc.message)
     if extra:
@@ -151,16 +166,24 @@ class LocalizedGroup(TyperGroup):
         return "\n".join(lines)
 
     def resolve_command(self, ctx: typer.Context, args: list[str]):
-        name = args[0] if args else ""
         if (
-            args
-            and not name.startswith("-")
-            and not ctx.resilient_parsing
-            and self.get_command(ctx, name) is None
+            not args
+            or ctx.resilient_parsing
+            or self.get_command(ctx, args[0]) is not None
         ):
-            similar = get_close_matches(_typed(name), self.list_commands(ctx))
-            raise NoSuchCommand(name, ctx, similar)
-        return super().resolve_command(ctx, args)
+            return super().resolve_command(ctx, args)
+        name = args[0]
+        if name.startswith("-"):
+            # 옵션처럼 생긴 이름은 Click이 옵션으로 먼저 읽어 본다. 없는 이름이라 반드시
+            # 오류로 끝난다. 없는 옵션 같은 옵션 오류는 UsageError의 하위 클래스라 그대로
+            # 올리고, 하위 클래스가 아닌 "No such command"만 아래에서 우리 말로 바꾼다.
+            try:
+                super().resolve_command(ctx, args)
+            except click_errors.UsageError as exc:
+                if type(exc) is not click_errors.UsageError:
+                    raise
+        similar = get_close_matches(_typed(name), self.list_commands(ctx))
+        raise NoSuchCommand(name, ctx, similar)
 
     def make_context(self, info_name, args, parent=None, **extra):
         try:
