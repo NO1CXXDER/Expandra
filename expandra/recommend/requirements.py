@@ -76,6 +76,13 @@ _RAM = re.compile(
     r"\b(?:at least|minimum|requires?)[: ]+([0-9]{1,6}(?:\.[0-9]+)?) *GB (?:of )?(?:RAM|memory)\b",
     re.I,
 )
+# 최소량 뒤의 별도 권장량과 스왑 조건은 부정·권장 여부를 볼 때만 제외한다.
+# 근거 인용에는 조건을 포함한 원문을 남긴다.
+_RAM_NOTE = re.compile(
+    r"\b(RAM|memory)\b\s*"
+    r"(?:without swap\b|\(\s*\d+(?:\.\d+)?\s*GB(?: (?:of )?(?:RAM|memory))? recommended\s*\))",
+    re.I,
+)
 _GPU = re.compile(
     r"\b(?:requires? (?:an? )?(?:nvidia )?(?:gpu|cuda)|cuda (?:is )?required)\b",
     re.I,
@@ -94,6 +101,7 @@ _NEGATIVE = re.compile(
 _CLAUSE = re.compile(
     r"(?<=[.!?;])\s+|,?\s+(?:but|however)\s+"
     r"|(?:,\s+|\s+and\s+)(?=(?:no|not|without|optional|requires?|minimum|"
+    r"(?:does|do|is)(?: not|n[’']t)|"
     r"at least|api key|[a-z]+_api_key|[0-9]+\s*gb|cpu (?:inference|is supported))\b)",
     re.I,
 )
@@ -162,6 +170,12 @@ def _rules(
     unsupported = _UNSUPPORTED.search(text)
     if unsupported and env.os in _platforms(unsupported[1]):
         yield "os", "unsupported", False, text
+    ram_text = _RAM_NOTE.sub(r"\1", text)
+    if not _NEGATIVE.search(ram_text) and not re.search(
+        r"\brecommended\b", ram_text, re.I
+    ):
+        for minimum in _RAM.finditer(ram_text):
+            yield "memory", "minimum_ram", float(minimum[1]) <= env.memory_gb, text
     if _NEGATIVE.search(text):
         return
 
@@ -170,10 +184,6 @@ def _rules(
         yield "os", "only", env.os in _platforms(only[1] or only[2]), text
     elif install and env.os in _platforms(text):
         yield "os", "installation", True, text
-
-    if not re.search(r"\brecommended\b", text, re.I):
-        for minimum in _RAM.finditer(text):
-            yield "memory", "minimum_ram", float(minimum[1]) <= env.memory_gb, text
 
     alternative = re.search(
         r"\bor (?:an? )?(?:cpu|mps|metal|apple silicon)\b", text, re.I
