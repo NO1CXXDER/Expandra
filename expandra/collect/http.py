@@ -40,6 +40,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 MAX_QUERY_LEN = 50
 _ALLOWED = re.compile(r"[A-Za-z0-9 .\-]+")
+_WORD = re.compile(r"[A-Za-z0-9]")
 
 TOKEN_ENV = "EXPANDRA_GITHUB_TOKEN"
 TIMEOUT_SEC = 20.0  # 연결, 읽기 한 번마다
@@ -111,7 +112,7 @@ def _personal_strings() -> set[str]:
 def safe_query(text: str) -> str | None:
     """외부로 보낼 검색어를 검사한다(협업 문서 §5.1). 통과하지 못하면 None.
 
-    통과 조건: 영문 · 숫자 · 공백 · `-` · `.`만 쓰고, 50자 이하이고,
+    통과 조건: 영문 · 숫자 · 공백 · `-` · `.`만 쓰고, 영문이나 숫자가 하나는 있고, 50자 이하이고,
     사용자 이름이나 홈 폴더 이름이 독립된 단어로 들어 있지 않다(길이와 관계없이 검사하고,
     `xylophone` 속의 `xy`처럼 다른 단어의 일부이면 통과). 경로(`/`, `\\`, `~`, `C:`)와
     이메일(`@`)은 허용 문자 검사에서 걸린다.
@@ -119,7 +120,11 @@ def safe_query(text: str) -> str | None:
     if not isinstance(text, str):
         return None
     query = text.strip()
-    if not query or len(query) > MAX_QUERY_LEN or not _ALLOWED.fullmatch(query):
+    if (
+        len(query) > MAX_QUERY_LEN
+        or not _ALLOWED.fullmatch(query)
+        or not _WORD.search(query)
+    ):
         log.warning("안전 검사를 통과하지 못한 검색어를 보내지 않습니다.")
         return None
     lowered = query.lower()
