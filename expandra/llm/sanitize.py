@@ -138,7 +138,9 @@ _REQUIRES_MENTION = tuple(
         r"\b(?:nlp|natural language processing)\b|자연어\s*처리",
         r"\benglish\b|영어",
         r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
-        r"\b(?:knowledge|(?:non[- ]?)?parametric memory)\b|지식|외부\s*메모리",
+        r"\bknowledge\b|지식",
+        r"\bpre[- ]?process\w*\b|전처리",
+        r"\b(?:sequences?|seq2seq)\b|시퀀스",
         r"\b(?:inference|reasoning)\b|추론",
         r"\bpath\b|파일\s*경로",
         r"\b(?:end[- ]to[- ]end|e2e)\b|종단\s*간|엔드투엔드",
@@ -178,6 +180,8 @@ _SIZE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?[bm](?![a-z0-9])", re.I)
 _BEST_RESULT = re.compile(
     r"\bstate[- ]of[- ]the[- ]art (?:results?|performance)\b|최고\s*(?:성능|성과)", re.I
 )
+_PREFERENCE = re.compile(r"\bover\s+(?!\d)", re.I)
+_MERGED_PREFERENCES = re.compile(r"(?:\band|&)\s+[\w-]+\s+over\s+(?!\d)", re.I)
 # 제품명에 들어간 faster-와 문장의 비교급을 구별한다.
 _FASTER = re.compile(r"\bfaster\b(?![-_])|더\s*빠", re.I)
 _SPEED_GAIN = re.compile(
@@ -267,6 +271,13 @@ def _quantities(value):
 
 def _lost_comparison(text, cited):
     """인용과 다른 기준 모델이나 크기로 비교 결과를 일반화하지 않는다."""
+    # 'A over B, C over D'를 'A and C over B'로 합치면 두 번째 관계가 바뀐다.
+    if (
+        _MERGED_PREFERENCES.search(text)
+        and len(_PREFERENCE.findall(text)) == 1
+        and any(len(_PREFERENCE.findall(line)) > 1 for line in cited)
+    ):
+        return True
     comparison = _COMPARISON.search(text)
     if not (comparison or _BASELINE.search(text)):
         return False

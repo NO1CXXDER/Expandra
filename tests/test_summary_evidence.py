@@ -144,3 +144,26 @@ def test_feature_cannot_supply_the_missing_purpose_reference():
     assert not verified(data, lines, "en")
     data["purpose"]["evidence"].append(2)
     assert verified(data, lines, "en")
+
+
+def test_pretraining_does_not_mean_preprocessing_or_a_sequence_model():
+    source = "We combine pre-trained parametric and non-parametric memory."
+    for text in ("전처리된 정보", "사전 학습된 시퀀스 모델", "지식을 향상시킵니다."):
+        assert not supported(text, [source], [1], "ko")
+    assert supported("사전 학습된 메모리", [source], [1], "ko")
+    assert supported("전처리된 시퀀스", ["Preprocessed sequences."], [1], "ko")
+
+
+def test_preserve_each_pair_of_design_preferences():
+    source = "We favor usability over speed and flexibility over abstractions."
+    assert not supported(
+        "Favor usability and flexibility over speed.", [source], [1], "en"
+    )
+    assert supported("Favor usability over speed.", [source], [1], "en")
+    assert supported(source, [source], [1], "en")
+    assert supported(
+        "Supports text and over 100 languages.",
+        ["Text and over 100 languages."],
+        [1],
+        "en",
+    )
