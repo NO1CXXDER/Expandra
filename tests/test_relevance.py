@@ -6,6 +6,7 @@ from fractions import Fraction
 import pytest
 import seed
 
+from expandra.recommend.rank import rank
 from expandra.recommend.relevance import candidates, filter_relevant
 from expandra.store.db import connect
 
@@ -19,6 +20,27 @@ def db():
 
 def ids(conn):
     return {name: key for key, name in conn.execute("SELECT id, name FROM tech")}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "This tool requires CUDA and does not run on CPU.",
+        "Requires 32 GB RAM (64 GB recommended).",
+        "Requires 32 GB RAM without swap.",
+    ],
+)
+def test_mandatory_conflict_excludes_from_rank_and_alerts(db, body):
+    key = ids(db)["ko-asr"]
+    assert key in {row.tech_id for row in rank(db)}
+    assert filter_relevant(db, [key]) == [key]
+    db.execute(
+        "UPDATE document SET body=? WHERE kind='readme' AND item_id IN "
+        "(SELECT id FROM item WHERE tech_id=?)",
+        (body, key),
+    )
+    assert key not in {row.tech_id for row in rank(db)}
+    assert filter_relevant(db, [key]) == []
 
 
 def test_filter_order_dedup_conflicts_and_unknowns(db):
