@@ -61,15 +61,18 @@ def match_fields(
     title: str,
     tags: Iterable[str] = (),
     pipeline_tag: str | None = None,
+    summary: str | None = None,
 ) -> set[str]:
     """load_fields()로 한 번 읽은 사전을 여러 자료에 재사용한다.
 
     여러 분야에 공통인 작업이나 분류는 단독 근거로 쓰지 않는다. 제목·태그의
-    키워드나 고유한 출처별 분류로 뒷받침되는 분야만 각각 선택한다.
+    키워드와 고유한 출처별 분류를 보고, GitHub는 설명의 키워드도 본다.
     """
     fields = catalog["fields"]
     labels = tuple(tags)
     texts = [_normalize(text) for text in (title, *labels)]
+    if source == "github" and summary:
+        texts.append(_normalize(summary))
     result = {
         name
         for name, field in fields.items()

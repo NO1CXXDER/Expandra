@@ -105,6 +105,21 @@ def test_only_supported_fields(source, title, tags, task, expected):
     )
 
 
+@pytest.mark.parametrize("source", ["huggingface", "arxiv", "hackernews"])
+def test_only_github_uses_summary(source):
+    assert not match_fields(load_fields(), source, title="Index", summary="LLM")
+
+
+def test_github_summary_adds_keywords_without_crossing_text_boundaries():
+    assert match_fields(
+        load_fields(),
+        "github",
+        title="LLMs",
+        tags=["asr", "coding"],
+        summary="assistant for storage and AI_agents",
+    ) == {"llm", "speech-recognition", "agents"}
+
+
 def test_ambiguous_codes_follow_the_dictionary():
     catalog = load_fields()
     fields = catalog["fields"]
