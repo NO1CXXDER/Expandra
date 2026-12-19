@@ -194,6 +194,9 @@ def test_sync_saves_every_source_and_its_state(conn):
 def test_second_sync_continues_the_queries_and_skips_known_details(
     conn, online, monkeypatch
 ):
+    monkeypatch.setattr(
+        "expandra.monitor.refresh.filter_relevant", lambda conn, ids: ids
+    )
     paths = online("github", github_api("o/a"))
     run_sync(conn)
     first = state(conn, "github")[2]
