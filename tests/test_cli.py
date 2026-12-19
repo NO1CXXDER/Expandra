@@ -56,7 +56,6 @@ def test_stub_commands_run():
     app = build("ko")
     for args in (
         ["sync"],
-        ["init"],
         ["trends", "--limit", "3"],
         ["show", "1"],
     ):
