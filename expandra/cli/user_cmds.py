@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from expandra.cli import results
+from expandra.cli.layout import UserCommand
 from expandra.i18n import t
 from expandra.store.db import connect
 
@@ -29,7 +30,7 @@ def register(app: typer.Typer) -> None:
 
     register_init(app)
 
-    @app.command("trends", help=t("ui.trends.help"))
+    @app.command("trends", cls=UserCommand, help=t("ui.trends.help"))
     def trends(
         limit: Annotated[
             int, typer.Option("--limit", min=1, help=t("ui.trends.limit_help"))
@@ -37,7 +38,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         _display(results.trends, limit)
 
-    @app.command("show", help=t("ui.show.help"))
+    @app.command("show", cls=UserCommand, help=t("ui.show.help"))
     def show(
         tech_id: Annotated[
             int, typer.Argument(metavar="ID", help=t("ui.show.id_help"))

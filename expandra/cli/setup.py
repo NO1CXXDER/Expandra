@@ -10,6 +10,7 @@ from typing import Annotated
 import psutil
 import typer
 
+from expandra.cli.layout import UserCommand
 from expandra.collect.http import safe_query
 from expandra.common.timeutil import parse_interval
 from expandra.data.fields import load_fields
@@ -100,7 +101,7 @@ def _path(verify, clear):
 
 
 def register_init(app: typer.Typer) -> None:
-    @app.command("init", help=t("ui.init.help"))
+    @app.command("init", cls=UserCommand, help=t("ui.init.help"))
     def init(
         ctx: typer.Context,
         field: Annotated[
