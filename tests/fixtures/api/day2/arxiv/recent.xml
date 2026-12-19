@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+ <title>arXiv Query</title>
+ <updated>2026-12-18T03:00:00Z</updated>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99006v1</id>
+  <title>Tiny Recognizers for Many Languages</title>
+  <summary>Our models are available at https://huggingface.co/expandra-fixture/tiny-asr-multi.</summary>
+  <published>2026-12-17T17:40:00Z</published>
+  <updated>2026-12-17T17:40:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.CL"/>
+  <category term="cs.CL"/>
+  <category term="cs.LG"/>
+ </entry>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99005v1</id>
+  <title>Negotiation as a Benchmark for Tool-Using Agents</title>
+  <summary>Agents bargain over a shared budget. We compare our agents with https://huggingface.co/expandra-fixture/orchard-7b-instruct.</summary>
+  <published>2026-12-17T16:05:00Z</published>
+  <updated>2026-12-17T16:05:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.AI"/>
+  <category term="cs.AI"/>
+ </entry>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99004v1</id>
+  <title>Line Drawings from Diffusion Priors</title>
+  <summary>We generate drawings with few steps.</summary>
+  <published>2026-12-16T15:20:00Z</published>
+  <updated>2026-12-16T15:20:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.CV"/>
+  <category term="cs.CV"/>
+ </entry>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99003v1</id>
+  <title>Squeezing Contexts Without Losing Questions</title>
+  <summary>A long abstract is not needed here. Long prompts are shortened by a factor of four.</summary>
+  <published>2026-12-16T08:45:00Z</published>
+  <updated>2026-12-16T08:45:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.CL"/>
+  <category term="cs.CL"/>
+  <category term="cs.LG"/>
+ </entry>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99001v1</id>
+  <title>Planning Orchards: Cooperative Multi-Agent Task Graphs</title>
+  <summary>We study how small teams of agents share a task graph. Code is available at https://github.com/expandra-fixture/task-orchard.</summary>
+  <published>2026-12-15T17:10:00Z</published>
+  <updated>2026-12-15T17:10:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.AI"/>
+  <category term="cs.AI"/>
+  <category term="cs.CL"/>
+ </entry>
+ <entry>
+  <id>http://arxiv.org/abs/2612.99002v2</id>
+  <title>Korean Speech Recognition Under Street Noise</title>
+  <summary>We collect invented street recordings and compare three recognizers.</summary>
+  <published>2026-12-14T09:30:00Z</published>
+  <updated>2026-12-16T11:00:00Z</updated>
+  <author><name>Expandra Fixture</name></author>
+  <arxiv:primary_category term="cs.CL"/>
+  <category term="cs.CL"/>
+  <category term="eess.AS"/>
+ </entry>
+</feed>

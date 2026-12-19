@@ -1,0 +1,28 @@
+{
+ "_id": "000000000000000000000008",
+ "id": "expandra-fixture/orchard-1b",
+ "likes": 428,
+ "downloads": 31400,
+ "downloadsAllTime": 71900,
+ "gated": false,
+ "createdAt": "2026-10-03T02:00:00.000Z",
+ "tags": [
+  "safetensors",
+  "text-generation",
+  "en",
+  "license:apache-2.0"
+ ],
+ "pipeline_tag": "text-generation",
+ "cardData": {
+  "license": "apache-2.0",
+  "language": [
+   "en"
+  ]
+ },
+ "safetensors": {
+  "parameters": {
+   "F16": 1100000000
+  },
+  "total": 1100000000
+ }
+}

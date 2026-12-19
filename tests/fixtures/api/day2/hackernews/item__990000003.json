@@ -1,0 +1,10 @@
+{
+ "by": "expandra-fixture",
+ "descendants": 20,
+ "id": 990000003,
+ "score": 64,
+ "time": 1797459000,
+ "title": "Small HTTP server for speech recognition",
+ "type": "story",
+ "url": "https://github.com/expandra-fixture/tiny-whisper-server"
+}

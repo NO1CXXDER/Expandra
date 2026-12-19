@@ -129,6 +129,60 @@ def test_at_most_five_queries_and_rotation_continues():
     assert sent() == ["t2", "t0", "t1"]
 
 
+def query_names(found):
+    """질의 목록을 `topic:이름`, `"키워드"` 꼴로 줄인다."""
+    return [
+        q.params["q"].split(" is:public")[0].removesuffix(" in:name,description")
+        for q in github.build_queries(found)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("topics", "keywords", "expected"),
+    [
+        (["a", "b"], ["x", "y"], ["topic:a", '"x"', "topic:b", '"y"']),
+        (
+            ["a", "b", "c", "d"],
+            ["x"],
+            ["topic:a", '"x"', "topic:b", "topic:c", "topic:d"],
+        ),
+        (["a"], ["x", "y", "z"], ["topic:a", '"x"', '"y"', '"z"']),
+        (["a", "b"], [], ["topic:a", "topic:b"]),
+        ([], ["x", "y"], ['"x"', '"y"']),
+        ([], [], []),
+    ],
+)
+def test_topic_and_keyword_queries_alternate(topics, keywords, expected):
+    """Topic이 먼저고 하나씩 번갈아 놓는다. 한쪽이 끝나면 남은 쪽을 잇는다(§3.1)."""
+    assert query_names(terms(topics, keywords)) == expected
+
+
+def test_rejected_terms_leave_no_gap_in_the_alternation():
+    found = terms(["a", "two words", "b"], ["me@example.com", "x", "y"])
+    assert query_names(found) == ["topic:a", '"x"', "topic:b", '"y"']
+
+
+def test_first_run_asks_for_what_the_user_chose():
+    """§4.4의 순서(프로필 분야 → 사용자 키워드 → 기본 수집 분야 → ai_keywords)로 받은 용어면,
+    첫 실행의 질의 5개 가운데 4개가 프로필의 Topic과 키워드다."""
+    found = {
+        "github_topics": ["speech-recognition", "asr", "llm", "large-language-models"],
+        "hf_tasks": [],
+        "keywords": ["speech recognition", "speech-to-text", "meeting minutes", "llm"],
+    }
+    client, calls = make_client(lambda r: page(repo()))
+    result = github.search(client, found, 0)
+    sent = [c.url.params["q"].split(" is:public")[0] for c in calls]
+    assert sent == [
+        "topic:speech-recognition",
+        '"speech recognition" in:name,description',
+        "topic:asr",
+        '"speech-to-text" in:name,description',
+        "topic:llm",
+    ]
+    assert result.next_offset == 5
+
+
 def test_no_terms_sends_nothing():
     client, calls = make_client(lambda r: page(repo()))
     result = github.search(client, terms(), 3)
@@ -310,18 +364,86 @@ def test_rotation_moves_on_when_every_query_is_rejected():
     assert [i.external_id for i in second.items] == ["o/six"]
 
 
-@pytest.mark.parametrize("status", [401, 403, 500])
+@pytest.mark.parametrize("status", [401, 403])
 def test_source_failure_raises(status):
     client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
     with pytest.raises(SourceError, match=str(status)):
         github.search(client, terms(["a", "b"]), 0)
 
 
+def failing(topic, answer):
+    """질의 하나만 늘 실패하는 API."""
+
+    def handler(request):
+        name = request.url.params["q"].split()[0].removeprefix("topic:")
+        if name != topic:
+            return page(repo(f"o/{name}"))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(502),
+        httpx.ConnectTimeout("x"),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, text="{}"),
+    ],
+)
+def test_one_failing_query_does_not_block_the_source(answer):
+    """늘 실패하는 질의에서 멈추되, 받은 것은 남기고 다음 실행은 그 뒤부터 한다."""
+    client, calls = make_client(failing("bad", answer))
+    topics = terms(["a", "bad", "c"])
+    first = github.search(client, topics, 0)
+    assert [i.external_id for i in first.items] == ["o/a"]
+    assert (first.succeeded, first.next_offset, first.resume_at) == (1, 2, None)
+    assert first.error.startswith("github: ") and "bad" not in first.error
+    # 장애일 수 있으므로 같은 실행에서 뒤의 질의를 더 보내지 않는다
+    assert not any("topic:c " in c.url.params["q"] for c in calls)
+    second = github.search(client, topics, first.next_offset)
+    assert [i.external_id for i in second.items][:1] == ["o/c"]
+
+
+def test_failed_query_gets_its_turn_again():
+    names = [f"t{i}" for i in range(7)]
+    client, calls = make_client(failing("t1", httpx.Response(502)))
+    first = github.search(client, terms(names), 0)
+    assert (first.succeeded, first.next_offset) == (1, 2)
+    client, calls = make_client(lambda r: page(repo("o/r")))  # 장애가 끝났다
+    second = github.search(client, terms(names), first.next_offset)
+    third = github.search(client, terms(names), second.next_offset)
+    sent = [c.url.params["q"].split()[0].removeprefix("topic:") for c in calls]
+    assert sent == ["t2", "t3", "t4", "t5", "t6", "t0", "t1", "t2", "t3", "t4"]
+    assert second.error is third.error is None and third.next_offset == 5
+
+
+def test_outage_costs_one_query_and_still_moves_on():
+    client, calls = make_client(lambda r: httpx.Response(500))
+    result = github.search(client, terms(["a", "b", "c"]), 2)
+    assert (result.items, result.succeeded, result.next_offset) == ([], 0, 0)
+    assert result.error == "github: HTTP 500"
+    assert len(calls) == 4  # 요청 1 + 재시도 3
+
+
+def test_skipped_and_failed_queries_are_both_reported():
+    answers = [httpx.Response(422)] + [httpx.Response(502)] * 4
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = github.search(client, terms(["a", "b", "c"]), 0)
+    assert result.error == (
+        "github: 1 of 2 queries skipped (HTTP 422); github: HTTP 502"
+    )
+    assert result.next_offset == 2
+
+
 @pytest.mark.parametrize("body", ["[]", "{}", '{"items": {}}', "<html>"])
-def test_unexpected_body_raises(body):
+def test_unexpected_body_is_an_error(body):
     client, _ = make_client(lambda r: httpx.Response(200, text=body))
-    with pytest.raises(SourceError):
-        github.search(client, terms(["a"]), 0)
+    result = github.search(client, terms(["a"]), 0)
+    assert result.items == [] and result.succeeded == 0 and result.error
 
 
 # --- 상세 조회 ---
@@ -335,6 +457,11 @@ RELEASE = {
 }
 
 
+def details_of(client, names):
+    """이번 검색에 나온 저장소의 상세 조회. 공개 여부를 다시 묻지 않는다."""
+    return github.fetch_details(client, names, confirmed=names)
+
+
 def test_details_keep_readme_source_and_release():
     def handler(request):
         if request.url.path == "/repos/o/r/readme":
@@ -344,7 +471,7 @@ def test_details_keep_readme_source_and_release():
         return httpx.Response(200, json=RELEASE)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     detail = result.details["o/r"]
     assert detail.checked_at == NOW
     assert detail.document.kind == "readme"
@@ -358,7 +485,7 @@ def test_details_keep_readme_source_and_release():
 @pytest.mark.parametrize("status", [401, 403, 404])
 def test_absent_readme_and_release_is_not_a_failure(status):
     client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     detail = result.details["o/r"]
     assert detail.document is None and detail.release is None
     assert detail.checked_at == NOW and result.error is None
@@ -374,7 +501,7 @@ def test_detail_rate_limit_keeps_the_readme_but_not_as_checked():
         limited(),
     ]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
-    result = github.fetch_details(client, ["o/one", "o/two", "o/three"])
+    result = details_of(client, ["o/one", "o/two", "o/three"])
     assert list(result.details) == ["o/one", "o/two"]
     assert result.details["o/one"].checked_at == NOW
     two = result.details["o/two"]
@@ -392,7 +519,7 @@ def test_readme_is_kept_when_the_release_lookup_fails():
         return httpx.Response(500)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, [f"o/r{i}" for i in range(5)])
+    result = details_of(client, [f"o/r{i}" for i in range(5)])
     # 연달아 3번 실패하면 멈추는 규칙은 그대로다.
     assert list(result.details) == result.failed == ["o/r0", "o/r1", "o/r2"]
     assert all(d.document and d.checked_at is None for d in result.details.values())
@@ -402,7 +529,7 @@ def test_readme_is_kept_when_the_release_lookup_fails():
 def test_nothing_is_kept_when_there_was_no_readme():
     answers = [httpx.Response(404), limited()]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     assert result.details == {} and result.resume_at is not None
 
 
@@ -413,7 +540,7 @@ def test_one_broken_repository_does_not_lose_the_others():
         return httpx.Response(404)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, ["o/a", "o/bad", "o/c"])
+    result = details_of(client, ["o/a", "o/bad", "o/c"])
     assert list(result.details) == ["o/a", "o/c"]
     assert result.failed == ["o/bad"] and "HTTP 500" in result.error
 
@@ -427,15 +554,139 @@ def test_too_large_readme_counts_as_absent(monkeypatch):
         return httpx.Response(200, json=RELEASE)
 
     client, _ = make_client(handler)
-    detail = github.fetch_details(client, ["o/r"]).details["o/r"]
+    detail = details_of(client, ["o/r"]).details["o/r"]
     assert detail.document is None and detail.release.tag == "v1.2.0"
 
 
 def test_outage_stops_after_three_failures_in_a_row():
     client, calls = make_client(lambda r: httpx.Response(502))
-    result = github.fetch_details(client, [f"o/r{i}" for i in range(20)])
+    result = details_of(client, [f"o/r{i}" for i in range(20)])
     assert result.details == {}
     assert len(calls) == 3 * 4  # 저장소 3개 × (요청 1 + 재시도 3)
+
+
+# --- 이번 검색에 나오지 않은 저장소는 공개 여부부터 확인(기획서 §6.1, PR #9 리뷰) ---
+
+
+def repo_api(info):
+    """저장소 정보는 info, README와 릴리스는 읽기 권한이 있는 토큰처럼 200으로 답한다."""
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/readme"):
+            return httpx.Response(200, text="SECRET")
+        if path.endswith("/releases/latest"):
+            return httpx.Response(200, json=RELEASE)
+        return info(path.removeprefix("/repos/")) if callable(info) else info
+
+    return handler
+
+
+def test_unconfirmed_repository_is_checked_before_its_readme():
+    client, calls = make_client(
+        repo_api(lambda name: httpx.Response(200, json=repo(name)))
+    )
+    result = github.fetch_details(client, ["o/r"])
+    assert [c.url.path for c in calls] == [
+        "/repos/o/r",
+        "/repos/o/r/readme",
+        "/repos/o/r/releases/latest",
+    ]
+    assert calls[0].headers["accept"] == "application/vnd.github+json"
+    detail = result.details["o/r"]
+    assert (detail.checked_at, detail.document.body) == (NOW, "SECRET")
+    assert detail.release.tag == "v1.2.0"
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        httpx.Response(200, json=repo("o/r", private=True, visibility="private")),
+        httpx.Response(200, json=repo("o/r", private=True, visibility="internal")),
+        httpx.Response(200, json=repo("o/r", private=False, visibility="internal")),
+        httpx.Response(200, json=repo("o/r", private=None)),
+        httpx.Response(200, json=repo("o/r", archived=True)),
+        httpx.Response(200, json=repo("o/r", fork=True)),
+        httpx.Response(403, json={"message": "Repository access blocked"}),
+        httpx.Response(404),
+        httpx.Response(410),
+        httpx.Response(451),
+    ],
+)
+def test_repository_that_left_gets_no_detail_request(info):
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(client, ["o/r"])
+    assert [c.url.path for c in calls] == ["/repos/o/r"]
+    detail = result.details["o/r"]
+    # 다시 묻지 않게 조회는 마친 것으로 둔다. 원문과 릴리스는 없다(저장한 것을 지우지 않는다).
+    assert (detail.checked_at, detail.document, detail.release) == (NOW, None, None)
+    assert result.failed == [] and result.error is None
+
+
+@pytest.mark.parametrize(
+    ("info", "error"),
+    [
+        (httpx.Response(500), "github: HTTP 500"),
+        (httpx.Response(401), "github: HTTP 401"),
+        (httpx.Response(200, json=[repo("o/r")]), "github: unexpected response format"),
+        (httpx.Response(200, json={"id": 1}), "github: unexpected response format"),
+        (httpx.Response(200, text="<html>"), "github: invalid JSON response"),
+    ],
+)
+def test_failed_check_is_not_taken_as_public_or_as_gone(info, error):
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(client, ["o/r"])
+    assert all(c.url.path == "/repos/o/r" for c in calls)  # 재시도뿐이다
+    assert result.details == {} and result.failed == ["o/r"]
+    assert result.error == error
+
+
+def test_rate_limit_during_the_check_stops_before_any_readme():
+    client, calls = make_client(repo_api(limited()))
+    result = github.fetch_details(client, ["o/one", "o/two"])
+    assert [c.url.path for c in calls] == ["/repos/o/one"]
+    assert result.details == {} and result.failed == []
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+
+
+def test_only_names_from_this_search_skip_the_check():
+    private = repo("o/gone", private=True, visibility="private")
+
+    def info(name):
+        return httpx.Response(200, json=private if name == "o/gone" else repo(name))
+
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(
+        client, ["o/gone", "O/Seen", "o/kept"], confirmed={"o/seen"}
+    )
+    assert [c.url.path for c in calls] == [
+        "/repos/o/gone",
+        "/repos/O/Seen/readme",  # 이름의 대소문자는 가리지 않는다
+        "/repos/O/Seen/releases/latest",
+        "/repos/o/kept",
+        "/repos/o/kept/readme",
+        "/repos/o/kept/releases/latest",
+    ]
+    assert result.details["o/gone"].document is None
+    assert result.details["O/Seen"].document and result.details["o/kept"].document
+
+
+def test_fetch_repo_reads_a_public_repository():
+    client, _ = make_client(lambda r: httpx.Response(200, json=repo("o/r")))
+    found = github.fetch_repo(client, "o/r")
+    assert (found.external_id, found.metrics) == ("o/r", {"stars": 120, "forks": 7})
+
+
+def test_offline_mode_takes_a_missing_repo_file_as_gone(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "gh__o__r.md").write_text("# 표본", encoding="utf-8")
+    (tmp_path / "api" / "day1" / "github").mkdir(parents=True)
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    with github.open_client() as client:
+        assert github.fetch_details(client, ["o/r"]).details["o/r"].document is None
+        assert details_of(client, ["o/r"]).details["o/r"].document.body == "# 표본"
 
 
 # --- 공개 저장소만(기획서 §6.1, PR #5 리뷰 1번) ---
@@ -509,7 +760,185 @@ def test_offline_mode_reads_search_docs_and_release(tmp_path, monkeypatch):
     with github.open_client() as client:
         # 저장본이 없는 질의(llm)는 건너뛴다
         found = github.search(client, terms(["llm", "speech-recognition"]), 0)
-        details = github.fetch_details(client, [name]).details
+        details = details_of(client, [name]).details
     assert [i.external_id for i in found.items] == [name]
     assert details[name].document.body == "# 표본"
     assert details[name].release.tag == "v1.0.0"
+
+
+# --- 지표 갱신(§3.1 "지표 기록과 갱신") ------------------------------------------------
+
+
+def refresh_api(repos, release=None):
+    """`/repos/{이름}`과 최신 릴리스. repos는 이름 → 저장소 정보나 응답. 없으면 404."""
+
+    def handler(request):
+        name = "/".join(request.url.path.split("/")[2:4])
+        if request.url.path.endswith("/releases/latest"):
+            return (release or {}).get(name, httpx.Response(200, json=RELEASE))
+        answer = repos.get(name, httpx.Response(404))
+        if isinstance(answer, httpx.Response):
+            return answer
+        return httpx.Response(200, json=answer)
+
+    return handler
+
+
+def paths(calls):
+    return [c.url.path for c in calls]
+
+
+def moved(location="https://api.github.com/repositories/7"):
+    return httpx.Response(301, headers={"location": location})
+
+
+def test_refresh_reads_the_repository_then_the_release():
+    client, calls = make_client(refresh_api({"o/r": repo("o/r", stargazers_count=130)}))
+    result = github.refresh(client, ["o/r"])
+    got = result.refreshed["o/r"]
+    assert got.item.metrics == {"stars": 130, "forks": 7}
+    assert got.item.captured_at == NOW
+    assert got.detail.release.tag == "v1.2.0"
+    assert got.detail.checked_at == NOW and got.detail.document is None
+    assert not got.gone
+    assert (result.resume_at, result.error, result.failed) == (None, None, [])
+    assert paths(calls) == ["/repos/o/r", "/repos/o/r/releases/latest"]
+    assert all(c.headers["accept"] == "application/vnd.github+json" for c in calls)
+
+
+def test_refresh_without_a_release():
+    api = refresh_api({"o/r": repo("o/r")}, {"o/r": httpx.Response(404)})
+    client, _ = make_client(api)
+    got = github.refresh(client, ["o/r"]).refreshed["o/r"]
+    assert got.item is not None
+    assert got.detail.release is None and got.detail.checked_at == NOW
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        repo("o/r", private=True, visibility="private"),
+        repo("o/r", private=True, visibility="internal"),
+        repo("o/r", visibility="internal"),
+        {k: v for k, v in repo("o/r").items() if k != "private"},
+        repo("o/r", archived=True),
+        httpx.Response(404),
+        httpx.Response(403, json={"message": "Repository access blocked"}),
+        httpx.Response(451),
+    ],
+)
+def test_refresh_reads_nothing_more_when_no_longer_public(answer):
+    # PR #5 리뷰: 공개 저장소로 확인되지 않으면 릴리스를 포함해 아무것도 더 부르지 않는다.
+    client, calls = make_client(refresh_api({"o/r": answer}))
+    result = github.refresh(client, ["o/r"])
+    got = result.refreshed["o/r"]
+    assert got.gone and got.item is None and got.detail is None
+    assert result.failed == [] and result.error is None
+    assert paths(calls) == ["/repos/o/r"]
+
+
+def test_refresh_with_a_bad_token_is_a_failure():
+    # 401을 '없음'으로 보면 토큰 하나 때문에 모든 저장소가 사라진 것이 된다.
+    client, calls = make_client(lambda r: httpx.Response(401))
+    result = github.refresh(client, ["o/a", "o/b", "o/c", "o/d"])
+    assert result.refreshed == {} and result.failed == ["o/a", "o/b", "o/c"]
+    assert result.error == "github: HTTP 401" and len(calls) == 3
+
+
+def test_refresh_follows_a_moved_repository():
+    def handler(request):
+        if request.url.path == "/repos/old/name":
+            return moved()
+        if request.url.path == "/repositories/7":
+            return httpx.Response(200, json=repo("new/name"))
+        assert request.url.path == "/repos/new/name/releases/latest"
+        return httpx.Response(200, json=RELEASE)
+
+    client, _ = make_client(handler)
+    got = github.refresh(client, ["old/name"]).refreshed["old/name"]
+    assert got.item.external_id == "new/name"
+    assert got.detail.release.tag == "v1.2.0"
+
+
+def test_refresh_moved_and_made_private_reads_no_release():
+    def handler(request):
+        if request.url.path == "/repos/old/name":
+            return moved()
+        assert request.url.path == "/repositories/7"
+        return httpx.Response(200, json=repo("new/name", private=True))
+
+    client, calls = make_client(handler)
+    assert github.refresh(client, ["old/name"]).refreshed["old/name"].gone
+    assert len(calls) == 2
+
+
+def test_refresh_does_not_follow_a_redirect_to_another_host():
+    client, calls = make_client(lambda r: moved("https://example.test/x"))
+    result = github.refresh(client, ["o/r"])
+    assert result.failed == ["o/r"] and result.refreshed == {}
+    assert len(calls) == 1
+
+
+def test_refresh_keeps_metrics_when_the_release_hits_the_limit():
+    repos = {name: repo(name) for name in ("o/a", "o/b", "o/c")}
+    client, calls = make_client(refresh_api(repos, {"o/b": limited()}))
+    result = github.refresh(client, list(repos))
+    assert list(result.refreshed) == ["o/a", "o/b"]
+    b = result.refreshed["o/b"]
+    assert b.item.metrics and b.detail is None and not b.gone
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+    assert result.failed == [] and result.error is None
+    assert "/repos/o/c" not in paths(calls)
+
+
+def test_refresh_keeps_metrics_when_the_release_lookup_fails():
+    repos = {name: repo(name) for name in ("o/a", "o/b")}
+    client, _ = make_client(refresh_api(repos, {"o/a": httpx.Response(500)}))
+    result = github.refresh(client, list(repos))
+    assert result.refreshed["o/a"].item and result.refreshed["o/a"].detail is None
+    assert result.refreshed["o/b"].detail is not None
+    assert result.failed == ["o/a"] and "HTTP 500" in result.error
+
+
+def test_refresh_stops_after_three_failures_in_a_row():
+    client, calls = make_client(lambda r: httpx.Response(502))
+    result = github.refresh(client, [f"o/r{i}" for i in range(9)])
+    assert result.refreshed == {} and len(result.failed) == 3
+    assert len(calls) == 3 * 4
+
+
+def test_refresh_of_the_release_only():
+    client, calls = make_client(refresh_api({"o/b": repo("o/b")}))
+    result = github.refresh(client, ["o/a", "o/b"], release_only={"o/a"})
+    a = result.refreshed["o/a"]
+    assert a.item is None and a.detail.release.tag == "v1.2.0" and not a.gone
+    assert result.refreshed["o/b"].item is not None
+    assert "/repos/o/a" not in paths(calls)
+
+
+@pytest.mark.parametrize("body", ["[]", "{}", "null", "<html>"])
+def test_refresh_unexpected_body_is_a_failure(body):
+    client, _ = make_client(lambda r: httpx.Response(200, text=body))
+    result = github.refresh(client, ["o/r"])
+    assert result.refreshed == {} and result.failed == ["o/r"]
+
+
+def test_refresh_never_sends_a_bad_name():
+    client, calls = make_client(refresh_api({}))
+    result = github.refresh(client, ["../x", "a/b/c"], release_only={"a/b/c"})
+    assert result.failed == ["../x", "a/b/c"] and calls == []
+
+
+def test_unreadable_fixture_error_has_no_search_term(tmp_path, monkeypatch, caplog):
+    """오류 글은 sync_run.errors에 남는다. 저장본 이름에는 검색어가 들어 있다(§5.1)."""
+    api = tmp_path / "api" / "day1" / "github"
+    api.mkdir(parents=True)
+    (api / "search__topic__myterm.json").write_bytes(b"\xff\xfe")
+    (api / "repo__o__myrepo.json").write_bytes(b"\xff\xfe")
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    with github.open_client() as client:
+        found = github.search(client, terms(["myterm"]), 0)
+        refreshed = github.refresh(client, ["o/myrepo"])
+    assert found.error == refreshed.error == "github: unreadable fixture"
+    assert "myterm" not in caplog.text and "myrepo" not in caplog.text

@@ -1,14 +1,19 @@
 """GitHub 수집기(A). 협업 문서 §3.1.
 
 - `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
-- `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다.
+  질의는 Topic과 키워드를 번갈아 놓는다.
+- `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다. 이번 검색에서 공개로 확인하지
+  못한 저장소는 저장소 정보부터 조회해 지금도 수집 대상인지 본다.
+- `refresh()`: 이미 저장한 저장소의 지표와 최신 릴리스를 다시 조회한다.
 
 DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
 
 import logging
 import re
+from collections.abc import Collection
 from datetime import timedelta
+from itertools import chain, zip_longest
 
 from expandra.collect import (
     Candidate,
@@ -16,6 +21,8 @@ from expandra.collect import (
     DetailInterrupted,
     DetailResult,
     Query,
+    Refresh,
+    RefreshResult,
     Release,
     SearchResult,
     fetch_document,
@@ -23,6 +30,7 @@ from expandra.collect import (
     parse_items,
     present,
     run_details,
+    run_refresh,
     run_search,
     text_list,
     text_value,
@@ -62,11 +70,16 @@ def open_client() -> SourceClient:
 
 
 def build_queries(terms: dict[str, list[str]]) -> list[Query]:
-    """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다."""
+    """용어마다 질의 하나(§3.1). 안전 검사를 통과하지 못한 용어는 뺀다.
+
+    Topic 질의와 키워드 질의를 하나씩 번갈아 놓는다(Topic이 먼저). 한쪽이 끝나면 남은 쪽을
+    잇는다. 한 실행에 질의를 5개만 쓰므로, `search_terms()`가 앞에 둔 용어(프로필의 Topic과
+    키워드)가 첫 실행부터 함께 검색되게 하기 위해서다.
+    """
     since = parse_utc(now_utc()) - timedelta(days=GITHUB_CREATED_DAYS)
     # is:public: 토큰에 비공개 저장소 권한이 있어도 공개 저장소만 찾는다(기획서 §6.1).
     common = f"is:public fork:false archived:false created:>={since:%Y-%m-%d}"
-    queries = []
+    topics, keywords = [], []
     for term in terms.get("github_topics", []):
         topic = safe_query(term)
         if topic is None:
@@ -74,15 +87,17 @@ def build_queries(terms: dict[str, list[str]]) -> list[Query]:
         if not _TOPIC.fullmatch(topic):
             log.warning("GitHub Topic으로 쓸 수 없는 용어를 건너뜁니다.")
             continue
-        queries.append(_query("topic", topic, f"topic:{topic} {common}"))
+        topics.append(_query("topic", topic, f"topic:{topic} {common}"))
     for term in terms.get("keywords", []):
         keyword = safe_query(term)
         if keyword is None:
             continue
-        queries.append(
+        keywords.append(
             _query("keyword", keyword, f'"{keyword}" in:name,description {common}')
         )
-    return queries
+    # 거절된 용어를 뺀 뒤에 번갈아 놓는다. 빈자리 때문에 순서가 밀리지 않는다.
+    pairs = chain.from_iterable(zip_longest(topics, keywords))
+    return [query for query in pairs if query is not None]
 
 
 def _query(kind: str, term: str, q: str) -> Query:
@@ -167,14 +182,37 @@ def parse_repo(repo: dict, captured_at: str) -> Candidate | None:
 # --- 상세 조회 ------------------------------------------------------------------
 
 
-def fetch_details(client: SourceClient, external_ids: list[str]) -> DetailResult:
-    """README와 최신 릴리스를 받는다. 없으면(404 · 401 · 403) None으로 남긴다."""
-    return run_details(SOURCE, external_ids, lambda name: _fetch_detail(client, name))
+def fetch_details(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    confirmed: Collection[str] = (),
+) -> DetailResult:
+    """README와 최신 릴리스를 받는다. README나 릴리스가 없으면(404 · 401 · 403) None으로 남긴다.
+
+    `confirmed`: 이번 실행의 검색에 나온 저장소. 공개이고 fork · 보관이 아님을 방금 확인했다.
+    여기에 없는 저장소(지난 실행에서 미룬 것)는 저장소 정보를 먼저 조회해, 지금도 수집 대상일
+    때만 README와 릴리스를 요청한다(기획서 §6.1). 토큰에 읽기 권한이 있으면 그 사이 비공개로
+    바뀐 저장소의 README도 200으로 오기 때문이다.
+    """
+    # GitHub는 저장소 이름의 대소문자를 가리지 않는다.
+    seen = {name.lower() for name in confirmed}
+    return run_details(
+        SOURCE,
+        external_ids,
+        lambda name: _fetch_detail(client, name, confirmed=name.lower() in seen),
+    )
 
 
-def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
+def _fetch_detail(client: SourceClient, full_name: str, *, confirmed: bool) -> Detail:
     if not _FULL_NAME.fullmatch(full_name):
         raise SourceError(f"{SOURCE}: bad repository name")
+    if not confirmed and fetch_repo(client, full_name) is None:
+        # 지워졌거나 수집 대상에서 빠졌다. README와 릴리스를 요청하지 않는다. 다시 묻지 않게
+        # 조회는 마친 것으로 적고, 저장해 둔 원문은 그대로 둔다(None은 지우라는 뜻이 아니다).
+        # README가 404인 저장소를 조회를 마친 것으로 보는 것과 같은 규칙이다(§3.1).
+        log.info("%s: 수집 대상이 아닌 저장소의 상세 조회를 건너뜁니다.", SOURCE)
+        return Detail(checked_at=now_utc())
     document = fetch_document(
         client,
         "readme",
@@ -194,6 +232,32 @@ def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
     return Detail(document=document, release=release, checked_at=now_utc())
 
 
+def fetch_repo(client: SourceClient, full_name: str) -> Candidate | None:
+    """저장소 정보를 조회한다. 지금은 수집 대상이 아니면 None.
+
+    None인 경우: 지워졌거나 접근이 막혔다(404 · 403 · 410 · 451), 비공개로 바뀌었다, fork나
+    보관 저장소가 됐다, 공개 여부를 알 수 없다. 토큰에 권한이 없으면 GitHub는 지워진 저장소와
+    비공개 저장소를 구분해 주지 않는다.
+    확인하지 못했으면(한도, 5xx, 읽을 수 없는 응답) 오류를 던진다. None으로 넘기지 않는다.
+    """
+    # 이름을 바꾸거나 옮긴 저장소는 301이 오고, 클라이언트가 같은 호스트 안에서 따라간다.
+    response = client.get(
+        f"{API}/repos/{full_name}",
+        headers=_JSON,
+        fixture=fixture_name("repo", full_name, ext="json"),
+        bucket="core",
+    )
+    if response.status == 401:  # 저장소가 아니라 토큰의 문제다
+        raise SourceError(f"{SOURCE}: HTTP 401")
+    if not present(response):
+        return None
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    # 토큰에 권한이 있으면 비공개 저장소도 200으로 온다. parse_repo()가 is_public()을 확인한다.
+    return parse_repo(data, now_utc())
+
+
 def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None:
     response = client.get(
         f"{API}/repos/{full_name}/releases/latest",
@@ -211,3 +275,45 @@ def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None
     if url and not url.startswith("https://github.com/"):
         url = None
     return Release(tag=tag, published_at=time_value(data.get("published_at")), url=url)
+
+
+# --- 지표 갱신 ------------------------------------------------------------------
+
+
+def refresh(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    release_only: Collection[str] = (),
+) -> RefreshResult:
+    """저장된 저장소의 지표와 최신 릴리스를 다시 조회한다(§3.1 "지표 기록과 갱신").
+
+    `release_only`: 이번 실행의 검색에서 이미 본 저장소. 지표와 공개 여부를 방금 확인했으므로
+    릴리스만 조회한다.
+    """
+    return run_refresh(
+        SOURCE,
+        external_ids,
+        lambda name: _refresh_one(client, name, release_only=name in release_only),
+    )
+
+
+def _refresh_one(
+    client: SourceClient, full_name: str, *, release_only: bool
+) -> Refresh:
+    if not _FULL_NAME.fullmatch(full_name):
+        raise SourceError(f"{SOURCE}: bad repository name")
+    if release_only:
+        release = fetch_latest_release(client, full_name)
+        return Refresh(detail=Detail(now_utc(), release=release))
+    # 이름을 바꾸거나 옮긴 저장소는 응답의 full_name이 새 이름이다.
+    item = fetch_repo(client, full_name)
+    if item is None:
+        return (
+            Refresh()
+        )  # 지워졌거나 수집 대상에서 빠졌다. 릴리스를 포함해 더 읽지 않는다
+    try:
+        release = fetch_latest_release(client, item.external_id)
+    except SourceError as exc:  # 한도 초과(RateLimited) 포함. 받은 지표는 남긴다
+        raise DetailInterrupted(Refresh(item), exc) from None
+    return Refresh(item, Detail(now_utc(), release=release))

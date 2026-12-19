@@ -1,0 +1,137 @@
+[
+ {
+  "_id": "000000000000000000000007",
+  "id": "expandra-fixture/orchard-7b-instruct",
+  "likes": 1497,
+  "downloads": 90500,
+  "downloadsAllTime": 209800,
+  "gated": false,
+  "createdAt": "2026-10-02T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "ko",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "en",
+    "ko"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 7300000000
+   },
+   "total": 7300000000
+  }
+ },
+ {
+  "_id": "000000000000000000000009",
+  "id": "expandra-fixture/pebble-4b-chat",
+  "likes": 655,
+  "downloads": 28900,
+  "downloadsAllTime": 42100,
+  "gated": "manual",
+  "createdAt": "2026-11-01T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "license:other"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "other",
+   "language": [
+    "en"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 4000000000
+   },
+   "total": 4000000000
+  }
+ },
+ {
+  "_id": "000000000000000000000008",
+  "id": "expandra-fixture/orchard-1b",
+  "likes": 428,
+  "downloads": 31400,
+  "downloadsAllTime": 71900,
+  "gated": false,
+  "createdAt": "2026-10-03T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "en"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 1100000000
+   },
+   "total": 1100000000
+  }
+ },
+ {
+  "_id": "00000000000000000000000a",
+  "id": "expandra-fixture/pebble-4b-chat-gguf",
+  "likes": 211,
+  "downloads": 15900,
+  "downloadsAllTime": 23900,
+  "gated": false,
+  "createdAt": "2026-11-02T02:00:00.000Z",
+  "tags": [
+   "text-generation",
+   "en",
+   "license:other"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "other",
+   "language": [
+    "en"
+   ]
+  }
+ },
+ {
+  "_id": "00000000000000000000000b",
+  "id": "expandra-fixture/code-sprout-3b",
+  "likes": 189,
+  "downloads": 8800,
+  "downloadsAllTime": 11500,
+  "gated": false,
+  "createdAt": "2026-11-16T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "code",
+   "license:mit"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "mit",
+   "language": [
+    "code"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 3200000000
+   },
+   "total": 3200000000
+  }
+ }
+]

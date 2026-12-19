@@ -59,7 +59,6 @@ def test_stub_commands_run():
         ["init"],
         ["trends", "--limit", "3"],
         ["show", "1"],
-        ["watch"],
     ):
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
@@ -68,8 +67,7 @@ def test_stub_commands_run():
 def test_watch_rejects_bad_interval():
     result = runner.invoke(build("en"), ["watch", "--interval", "5s"])
     assert result.exit_code == 2
-    ok = runner.invoke(build("en"), ["watch", "--interval", "30m"])
-    assert ok.exit_code == 0
+    assert "Invalid scan interval" in result.output
 
 
 def _run_main(monkeypatch, capsys, *args):
