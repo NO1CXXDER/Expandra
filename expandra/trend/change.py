@@ -1,6 +1,5 @@
 """항목별 관측 간격과 실제 변화량(협업 문서 §3.2)."""
 
-import json
 import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
@@ -9,7 +8,7 @@ from itertools import groupby
 
 from expandra.common.timeutil import now_utc, parse_utc
 from expandra.data.fields import load_fields
-from expandra.data.matching import match_fields
+from expandra.data.matching import classify_item
 
 DAY = 24 * 60 * 60
 # 첫 번째가 성장 비교용 대표 지표다. 최근 30일 다운로드는 현재값만 보관한다.
@@ -110,30 +109,6 @@ def _change(
     return Change(current)
 
 
-def _fields(catalog: dict, item: sqlite3.Row) -> frozenset[str]:
-    try:
-        tags = json.loads(item["tags"])
-    except ValueError:
-        tags = []
-    try:
-        extra = json.loads(item["extra"])
-    except ValueError:
-        extra = {}
-    pipeline = extra.get("pipeline_tag") if isinstance(extra, dict) else None
-    return frozenset(
-        match_fields(
-            catalog,
-            item["source"],
-            title=item["title"],
-            tags=[t for t in tags if isinstance(t, str)]
-            if isinstance(tags, list)
-            else (),
-            pipeline_tag=pipeline if isinstance(pipeline, str) else None,
-            summary=item["summary"],
-        )
-    )
-
-
 def load_changes(conn: sqlite3.Connection) -> list[ItemChanges]:
     """미래 관측을 제외한다. 이력이 없거나 지표가 없는 항목도 결과에 남긴다."""
     catalog = load_fields()
@@ -157,7 +132,7 @@ def load_changes(conn: sqlite3.Connection) -> list[ItemChanges]:
                 item_id,
                 item["tech_id"],
                 source,
-                _fields(catalog, item),
+                classify_item(catalog, item)[0],
                 item["captured_at"],
                 {name: _change(name, item[name], history) for name in METRICS[source]},
                 item["downloads_30d"] if source == "huggingface" else None,
