@@ -221,3 +221,52 @@ def test_four_sources_day1_then_day2(offline):
     ).fetchall()
     assert [r[0] for r in history] == [860, 1012]
     conn.close()
+
+
+@pytest.mark.parametrize("with_profile", [True, False])
+def test_real_relevance_for_alerts_and_refresh(offline, with_profile):
+    """§8.2 실제 관심사 판정으로 첫날과 둘째 날의 알림 및 순환 갱신을 확인한다."""
+    conn = connect()
+    try:
+        if with_profile:
+            with conn:
+                seed._profile(conn, "mac")
+        for day in ("day1", "day2"):
+            offline(day)
+            run_id = run_cycle(conn, interval_min=60)
+            status = conn.execute(
+                "SELECT status FROM sync_run WHERE id = ?", (run_id,)
+            ).fetchone()
+            assert status is not None and status[0] == "ok"
+            if day == "day1":
+                assert conn.execute("SELECT 1 FROM alert").fetchone() is None
+
+        alerts = [
+            (name, kind, json.loads(detail).get("tag"))
+            for name, kind, detail in conn.execute(
+                "SELECT t.name, a.kind, a.detail FROM alert a JOIN tech t ON t.id=a.tech_id"
+            )
+        ]
+        # 검색으로도 지표가 저장되므로 순환 갱신 건수는 별도로 확인한다.
+        refreshed = conn.execute(
+            "SELECT refresh_count FROM source_state WHERE source = 'github'"
+        ).fetchone()[0]
+        if with_profile:
+            assert refreshed > 0
+            assert ("ko-asr", "new_version", "v1.1.0") in alerts
+            assert ("ko-asr-model-small", "new_tech", None) in alerts
+            # 둘째 날 새로 생긴 기술 가운데 관심 밖의 것(기본 수집 분야 등)은 알리지 않는다.
+            assert {name for name, _, _ in alerts} == {
+                "ko-asr",
+                "ko-asr-model-small",
+                "Offline voice diary with speech-to-text",
+            }
+            assert not any(
+                name in {"linux-only-asr", "cloud-asr", "studio-asr-ko"}
+                for name, _, _ in alerts
+            )
+        else:
+            assert refreshed == 0
+            assert alerts == []
+    finally:
+        conn.close()
