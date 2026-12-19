@@ -1,0 +1,132 @@
+"""한영 요약의 인용 범위와 비교 대상을 확인한다."""
+
+import pytest
+
+from expandra.llm.sanitize import verified
+
+
+def supported(text, lines, refs, lang, feature=False):
+    claim = {"text": text, "evidence": refs}
+    data = {"purpose": claim, "features": []}
+    if feature:
+        data = {
+            "purpose": {
+                "text": "문서 처리" if lang == "ko" else "Processes documents.",
+                "evidence": [len(lines) + 1],
+            },
+            "features": [claim],
+        }
+        lines = [*lines, "Processes documents."]
+    return verified(data, lines, lang)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("text", "partial", "missing", "lang"),
+    [
+        (
+            "실제 제품을 위한 자연어 처리 라이브러리다.",
+            "It was designed for real products.",
+            "A library for natural language processing.",
+            "ko",
+        ),
+        (
+            "Tools for inference and training of diffusion models.",
+            "A collection of pretrained diffusion models.",
+            "It supports inference and training.",
+            "en",
+        ),
+        (
+            "영어 자료에서 입력과 라벨을 자동으로 생성한다.",
+            "An automatic process generates the inputs and labels.",
+            "We trained on English data.",
+            "ko",
+        ),
+        (
+            "Supports multilingual retrieval.",
+            "It supports multiple languages.",
+            "We use dense retrieval.",
+            "en",
+        ),
+        (
+            "지식을 활용해 더 구체적인 문장을 생성한다.",
+            "It generates more specific sentences.",
+            "It accesses external knowledge.",
+            "ko",
+        ),
+    ],
+)
+def test_each_claim_needs_all_of_its_evidence(text, partial, missing, lang, feature):
+    lines = [partial, missing]
+    assert not supported(text, lines, [1], lang, feature)
+    assert supported(text, lines, [1, 2], lang, feature)
+
+
+@pytest.mark.parametrize(
+    ("source", "broad", "specific", "lang"),
+    [
+        (
+            "Atlas is the latest generation of large language models, including dense and MoE models.",
+            "Atlas is a large language model with dense and MoE models.",
+            "Atlas is a family of large language models.",
+            "en",
+        ),
+        (
+            "Orion is a family of language models.",
+            "Orion은 단일 언어 모델이다.",
+            "Orion은 언어 모델군이다.",
+            "ko",
+        ),
+        (
+            "It generates more factual text than a parametric-only seq2seq baseline.",
+            "기존 모델과 비교해 더 사실적인 문장 생성",
+            "매개변수에만 의존하는 seq2seq 기준 모델보다 더 사실적인 문장 생성",
+            "ko",
+        ),
+        (
+            "Atlas-8B outperforms Rex (70B) on most benchmarks, and Atlas-32B is competitive.",
+            "Outperforms Rex on most benchmarks.",
+            "Atlas-8B outperforms Rex (70B) on most benchmarks.",
+            "en",
+        ),
+    ],
+)
+def test_preserve_scope(source, broad, specific, lang):
+    assert not supported(broad, [source], [1], lang)
+    assert supported(specific, [source], [1], lang)
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "lang"),
+    [
+        ("A family of models.", "A single language model.", "en"),
+        ("A training tool.", "Pre-trained models for inference.", "en"),
+        ("Supports inference.", "Tools for training models.", "en"),
+        ("Supports training.", "Provides inference with pretrained models.", "en"),
+        ("Rex (70B) outperforms Atlas-8B.", "Atlas-8B outperforms Rex (70B).", "en"),
+        ("Atlas-8B outperforms Rex.", "Atlas-8B outperforms Rex (70B).", "en"),
+        (
+            "최고 성과를 보입니다.",
+            "Achieves state-of-the-art results when fine-tuned.",
+            "ko",
+        ),
+    ],
+)
+def test_reject_scope_changes(text, line, lang):
+    assert not supported(text, [line], [1], lang)
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "lang"),
+    [
+        ("Trains encoders.", "The encoders are trained jointly.", "en"),
+        ("A family of language models.", "A collection of language models.", "en"),
+        ("모델군입니다.", "An entire series of language models.", "ko"),
+        ("사용자 정의 검색을 지원합니다.", "Supports custom search.", "ko"),
+        ("Models range from 2B to 8B.", "Models range from 2B to 8B.", "en"),
+        ("Gives a model name.", "Returns the name of a model.", "en"),
+        ("개별 모델입니다.", "A single model.", "ko"),
+    ],
+)
+def test_keep_supported_scope(text, line, lang):
+    assert supported(text, [line], [1], lang)

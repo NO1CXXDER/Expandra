@@ -12,6 +12,7 @@ from expandra.llm.client import (
     FEATURE_LIMIT,
     MAX_FEATURES,
     MAX_REFERENCES,
+    MODEL_FAMILY,
     PURPOSE_LIMIT,
 )
 
@@ -134,6 +135,14 @@ _REQUIRES_MENTION = tuple(
         r"mac\s?os|맥오에스|맥OS",
         r"linux|리눅스",
         r"windows|윈도우?",
+        r"\b(?:nlp|natural language processing)\b|자연어\s*처리",
+        r"\benglish\b|영어",
+        r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
+        r"\b(?:knowledge|(?:non[- ]?)?parametric memory)\b|지식|외부\s*메모리",
+        r"\b(?:inference|reasoning)\b|추론",
+        r"\b(?:file |checkpoint )?path\b|파일\s*경로",
+        # 사전 학습된 모델을 제공한다는 말만으로 학습 도구까지 제공하지는 않는다.
+        r"(?<!pre[- ])\btrain(?:s|ed|ing)?\b|(?:학습|훈련)\s*(?:도구|기능|지원)",
     )
 )
 
@@ -150,6 +159,23 @@ _EFFECTIVE = re.compile(r"\beffective\b|효과적|효과가", re.I)
 _MODE = re.compile(r"\bmodes?\b|모드", re.I)
 _COMPARISON = re.compile(
     r"\b(?:surpass\w*|outperform\w*|better than)\b|능가|뛰어넘", re.I
+)
+_BASELINE = re.compile(
+    r"\b(?:compared (?:to|with)|than|versus|vs)\b|비교|보다\s*더", re.I
+)
+_SEQ2SEQ = re.compile(r"\b(?:seq2seq|sequence[- ]to[- ]sequence)\b|시퀀스\s*변환", re.I)
+_PARAMETRIC_ONLY = re.compile(
+    r"\bparametric[- ]only\b|(?:매개변수|파라미터)(?:에|로)?만", re.I
+)
+_SINGLE = re.compile(
+    r"\b(?:a|an|one|single) (?:large )?(?:language )?(?:model|llm)\b"
+    r"|모델(?:이다|입니다|로서|로,)|단일\s*(?:언어\s*)?모델",
+    re.I,
+)
+# 한 문장에서 여러 실험을 나열하는 경우 해당 비교 절의 모델 크기만 보존한다.
+_SIZE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?[bm](?![a-z0-9])", re.I)
+_BEST_RESULT = re.compile(
+    r"\bstate[- ]of[- ]the[- ]art (?:results?|performance)\b|최고\s*(?:성능|성과)", re.I
 )
 # 제품명에 들어간 faster-와 문장의 비교급을 구별한다.
 _FASTER = re.compile(r"\bfaster\b(?![-_])|더\s*빠", re.I)
@@ -238,8 +264,51 @@ def _quantities(value):
         yield number, unit, bound
 
 
+def _lost_comparison(text, cited):
+    """인용과 다른 기준 모델이나 크기로 비교 결과를 일반화하지 않는다."""
+    comparison = _COMPARISON.search(text)
+    if not (comparison or _BASELINE.search(text)):
+        return False
+
+    # 영어에서 주어와 비교 대상을 뒤집어도 숫자 집합 자체는 동일하다.
+    def sizes(value):
+        return set(_SIZE.findall(value.lower()))
+
+    for line in cited:
+        if _BASELINE.search(line) and any(
+            term.search(line) and not term.search(text)
+            for term in (_SEQ2SEQ, _PARAMETRIC_ONLY)
+        ):
+            return True
+        for clause in re.split(r"[,;]", line):
+            verb = _COMPARISON.search(clause)
+            if not verb:
+                continue
+            if not sizes(clause) <= sizes(text):
+                return True
+            if comparison and comparison[0].isascii() and verb[0].isascii():
+                if not sizes(clause[: verb.start()]) <= sizes(
+                    text[: comparison.start()]
+                ):
+                    return True
+                if not sizes(clause[verb.end() :]) <= sizes(text[comparison.end() :]):
+                    return True
+    return False
+
+
 def _lost_condition(text, cited):
     """조건이 붙은 성능 주장을 무조건적인 특성으로 바꿨는지 검사한다."""
+    if MODEL_FAMILY.search(text) and not any(
+        MODEL_FAMILY.search(line) for line in cited
+    ):
+        return True
+    if (
+        _SINGLE.search(text)
+        and not MODEL_FAMILY.search(text)
+        and any(MODEL_FAMILY.search(line) for line in cited)
+        and not any(_SINGLE.search(line) for line in cited)
+    ):
+        return True
     # 학습 데이터의 언어 구분만으로 모든 모델의 다국어 지원을 추론할 수 없다.
     if any(_LANGUAGE_SPLIT.search(line) for line in cited):
         for capability in (_LANGUAGE_SUPPORT, _TRANSLATE):
@@ -249,7 +318,7 @@ def _lost_condition(text, cited):
                 return True
     for line in cited:
         if (
-            _EFFECTIVE.search(text)
+            (_EFFECTIVE.search(text) or _BEST_RESULT.search(text))
             and _CONDITIONAL_TUNING.search(line)
             and not _FINE_TUNING.search(text)
         ):
@@ -304,7 +373,7 @@ def _supported(text, cited):
         _GAIN.search(evidence) or _COMPARISON.search(evidence)
     ):
         return False
-    if _lost_condition(text, cited):
+    if _lost_condition(text, cited) or _lost_comparison(text, cited):
         return False
     quantities = set(_quantities(text))
     if quantities:

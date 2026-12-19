@@ -80,6 +80,10 @@ def test_request_schema_and_boundary(monkeypatch):
         assert payload["messages"][1]["content"].count("unique-fence") == 2
         assert not payload["chat_template_kwargs"]["enable_thinking"]
         assert payload["response_format"]["type"] == "json_schema"
+        schema = payload["response_format"]["json_schema"]["schema"]["properties"]
+        for item in (schema["purpose"], schema["features"]["items"]):
+            assert list(item["properties"]) == ["evidence", "text"]
+            assert item["properties"]["evidence"]["maxItems"] == 5
         assert "tools" not in payload
         return httpx.Response(
             200, json={"choices": [{"message": {"content": "not JSON"}}]}
@@ -89,6 +93,28 @@ def test_request_schema_and_boundary(monkeypatch):
         base_url="http://127.0.0.1", transport=httpx.MockTransport(handle)
     ) as local:
         assert client.request(local, "en", "[1] unique-fence") is None
+
+
+@pytest.mark.parametrize(
+    ("lang", "hint"), [("en", "family of models"), ("ko", "모델군")]
+)
+def test_family_hint_uses_only_fixed_text(lang, hint):
+    tasks = []
+
+    def handle(request):
+        system, user = json.loads(request.content)["messages"]
+        task, opening, source, closing = user["content"].splitlines()
+        assert "Atlas" not in task + system["content"]
+        assert opening == closing and "Atlas" in source
+        tasks.append(task)
+        return httpx.Response(200, json={"choices": []})
+
+    with httpx.Client(
+        base_url="http://127.0.0.1", transport=httpx.MockTransport(handle)
+    ) as local:
+        client.request(local, lang, "[1] Atlas is a model.")
+        client.request(local, lang, "[1] Atlas is a collection of language models.")
+    assert hint not in tasks[0] and hint in tasks[1]
 
 
 def test_model_hash_and_recheck(tmp_path, monkeypatch):

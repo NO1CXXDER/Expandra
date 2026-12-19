@@ -9,7 +9,7 @@ from expandra.llm.summary import display_text
 def check(text, source, lang="en", *, feature=False):
     claim = {"text": text, "evidence": [2]}
     purpose = {
-        "text": "검색합니다." if lang == "ko" else "Indexes text.",
+        "text": "텍스트를 색인합니다." if lang == "ko" else "Indexes text.",
         "evidence": [1],
     }
     data = {
