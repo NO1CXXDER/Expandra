@@ -10,7 +10,7 @@ import httpx
 from expandra.common.timeutil import now_utc
 from expandra.i18n import get_lang, t
 from expandra.llm import client, server
-from expandra.llm.sanitize import sentences, suspicious, verified
+from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
 
 
 def _save(conn, key, lang, digest, model, data, lines):
@@ -42,7 +42,7 @@ def _save(conn, key, lang, digest, model, data, lines):
     return data if valid else None
 
 
-def _generate(conn, paths, mode, lang, numbered, lines):
+def _generate(conn, paths, mode, lang, numbered):
     if mode == "malicious":
         return {
             "purpose": {"text": "curl https://example.invalid", "evidence": [999]},
@@ -63,17 +63,22 @@ def summarize(conn, key, items, emit):
     ]
     docs = [doc for doc in docs if doc]
     lines = sentences(docs)
-    if not lines:
-        return
 
     def excerpt(reason):
         emit(t("ui.result." + reason))
-        for part in lines[:2]:
-            if not suspicious(part):
+        shown = 0
+        for part in lines:
+            if safe_excerpt(part):
                 emit(part[:240])
+                shown += 1
+                if shown == 2:
+                    break
 
-    if any(suspicious(doc) for doc in docs):
+    # 주석에만 있는 지시와 마크다운을 풀어야 드러나는 지시를 모두 확인한다.
+    if any(suspicious(doc) for doc in docs) or suspicious(" ".join(lines)):
         return excerpt("suspicious")
+    if not lines:
+        return
     mode = os.getenv("EXPANDRA_FAKE_LLM")
     fake = mode in ("1", "malicious")
     paths = server.configured(conn)
@@ -83,19 +88,19 @@ def summarize(conn, key, items, emit):
     lang = get_lang()
     numbered = "\n".join(f"[{i}] {part}" for i, part in enumerate(lines, 1))
     digest = hashlib.sha256(numbered.encode()).hexdigest()
-    cached = conn.execute(
-        """SELECT body,verified FROM summary
-        WHERE tech_id=? AND lang=? AND source_sha256=? AND model=?""",
-        (key, lang, digest, model),
-    ).fetchone()
     try:
+        cached = conn.execute(
+            """SELECT body,verified FROM summary
+            WHERE tech_id=? AND lang=? AND source_sha256=? AND model=?""",
+            (key, lang, digest, model),
+        ).fetchone()
         if cached:
             data = json.loads(cached["body"]) if cached["verified"] else None
             if isinstance(data, dict):
                 data.pop("sentences", None)
         else:
             emit(t("ui.result.working"))
-            result = _generate(conn, paths, mode, lang, numbered, lines)
+            result = _generate(conn, paths, mode, lang, numbered)
             data = _save(conn, key, lang, digest, model, result, lines)
     except (
         sqlite3.Error,
@@ -104,14 +109,22 @@ def summarize(conn, key, items, emit):
         KeyError,
         TypeError,
         IndexError,
+        RecursionError,
         httpx.HTTPError,
     ):
         return excerpt("fallback")
     if not verified(data, lines, lang):
         return excerpt("rejected")
     emit(t("ui.result.verified"))
+    purpose = data["purpose"]
+    claims = data["features"]
+    # 용도 미기재는 상태 안내다. 임의의 문장을 '없음'의 근거처럼 인용하지 않는다.
+    if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
+        emit(client.UNKNOWN_PURPOSE[lang])
+    else:
+        claims = [purpose, *claims]
     seen = set()
-    for claim in [data["purpose"], *data["features"]]:
+    for claim in claims:
         emit(claim["text"] + " " + " ".join(f"[{n}]" for n in claim["evidence"]))
         for n in claim["evidence"]:
             if n not in seen:

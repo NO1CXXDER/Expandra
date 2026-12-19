@@ -14,7 +14,11 @@ from pathlib import Path
 import httpx
 import psutil
 
+from expandra.llm.client import RESPONSE_TIMEOUT
 from expandra.store.settings import get_setting, set_setting
+
+READY_TIMEOUT = 60
+CONTEXT_SIZE = 8192
 
 
 def configured(conn):
@@ -81,7 +85,7 @@ def local_server(binary, model, args):
         "--port",
         str(port),
         "-c",
-        "8192",
+        str(CONTEXT_SIZE),
         "-t",
         str(psutil.cpu_count(logical=False) or 1),
         *args,
@@ -94,7 +98,7 @@ def local_server(binary, model, args):
         base_url=f"http://127.0.0.1:{port}",
         trust_env=False,
         headers={"Authorization": f"Bearer {key}"},
-        timeout=120,
+        timeout=RESPONSE_TIMEOUT,
     ) as client:
         proc = subprocess.Popen(
             command,
@@ -104,17 +108,22 @@ def local_server(binary, model, args):
             stderr=subprocess.DEVNULL,
         )
         try:
-            deadline = time.monotonic() + 60
-            while proc.poll() is None and time.monotonic() < deadline:
+            deadline = time.monotonic() + READY_TIMEOUT
+            while proc.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("llama-server")
                 try:
+                    health = client.get("/health", timeout=min(1, remaining))
                     if (
-                        client.get("/health", timeout=1).status_code == 200
+                        health.status_code == 200
                         and proc.poll() is None
+                        and time.monotonic() <= deadline
                     ):
                         break
                 except httpx.TransportError:
                     pass
-                time.sleep(0.2)
+                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
             else:
                 raise TimeoutError("llama-server")
             yield client
