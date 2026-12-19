@@ -4,6 +4,7 @@ import hashlib
 import json
 from contextlib import closing
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from typer.testing import CliRunner
@@ -158,6 +159,47 @@ def test_invalid_option_does_not_save(key, bad, caplog):
     if key in {"keyword", "server-path", "model-path"}:
         assert bad not in result.output + caplog.text
     assert snapshot() == ({}, {})
+
+
+@pytest.mark.parametrize("keyword", ["-", ".", "- ."])
+def test_rejected_keyword_option_keeps_existing_settings(monkeypatch, keyword):
+    assert invoke("--yes", "--keyword", "speech", "--interval", "2h").exit_code == 0
+    before = snapshot()
+    # 문장 부호 판정은 수집 쪽에서 시험한다. 옵션의 '-'도 삭제로 해석하지 않고
+    # 공통 검사기에 전달하며, 거부되면 프로필과 주기를 모두 유지해야 한다.
+    reject = Mock(return_value=None)
+    monkeypatch.setattr(setup, "safe_query", reject)
+    result = invoke("--yes", "--keyword", keyword, "--interval", "30m")
+    reject.assert_called_once_with(keyword)
+    assert result.exit_code == 2, result.output
+    assert snapshot() == before
+
+
+def test_interactive_dash_clears_only_keywords():
+    result = invoke(
+        "--yes",
+        "--field",
+        "llm",
+        "--keyword",
+        "speech-to-text",
+        "--keyword",
+        ".net",
+        "--language",
+        "ko",
+        "--interval",
+        "2h",
+    )
+    assert result.exit_code == 0, result.output
+    before, settings = snapshot()
+    assert json.loads(before["keywords"]) == ["speech-to-text", ".net"]
+    # 관심 분야와 언어는 Enter로 유지하고 키워드만 비운다.
+    result = invoke("--ui-lang", "ko", "--interval", "2h", answers="\n-\n" + "\n" * 7)
+    assert result.exit_code == 0, result.output
+    after, saved = snapshot()
+    assert json.loads(after["keywords"]) == []
+    assert after["fields"] == before["fields"]
+    assert after["languages"] == before["languages"]
+    assert saved == settings
 
 
 @pytest.mark.parametrize("interval", [None, "", "0m", "12", "2H", "-1h", "1000000m"])
