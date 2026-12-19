@@ -15,6 +15,7 @@ import typer
 from rich.console import Console
 
 from expandra.cli import collect_cmds, user_cmds
+from expandra.cli.usage import BadValue, LocalizedGroup
 from expandra.common.text import for_terminal
 from expandra.i18n import LANGS, set_lang, t
 from expandra.store.db import SchemaVersionError, connect, db_path
@@ -63,12 +64,14 @@ def decide_lang(argv: list[str]) -> str:
 
 def _check_lang(value: str | None) -> str | None:
     if value is not None and value not in LANGS:
-        raise typer.BadParameter(t("collect.cli.bad_lang", value=value))
+        raise BadValue("collect.cli.bad_lang", value)
     return value
 
 
 def create_app() -> typer.Typer:
-    app = typer.Typer(add_completion=False, pretty_exceptions_show_locals=False)
+    app = typer.Typer(
+        cls=LocalizedGroup, add_completion=False, pretty_exceptions_show_locals=False
+    )
 
     @app.callback(invoke_without_command=True, help=t("collect.cli.app_help"))
     def root(
