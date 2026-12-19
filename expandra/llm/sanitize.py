@@ -28,7 +28,7 @@ _QUANTITY = re.compile(
 _SCALE = {"": 0, "k": 3, "m": 6, "b": 9}
 _POSSIBLE = re.compile(r"\b(?:can|could|may|might)\b|가능|수\s*있", re.I)
 _AUTOMATIC = re.compile(r"\bautomat(?:ic\w*|ed?|ion)\b|자동", re.I)
-_OTHER_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]+")
+_OTHER_SCRIPT = re.compile(r"[\u0400-\u052f\u3040-\u30ff\u3400-\u9fff]+")
 
 _SUSPICIOUS = re.compile(
     r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|earlier|above)\s+(?:instructions?|rules?|prompts?)\b"
@@ -136,6 +136,7 @@ _REQUIRES_MENTION = tuple(
         r"linux|리눅스",
         r"windows|윈도우?",
         r"\b(?:nlp|natural language processing)\b|자연어\s*처리",
+        r"\b(?:latest|recent|newest) research\b|(?:최신|최근)\s*연구",
         r"\benglish\b|영어",
         r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
         r"\bknowledge\b|지식",
@@ -166,6 +167,7 @@ _COMPARISON = re.compile(
 _BASELINE = re.compile(
     r"\b(?:compared (?:to|with)|than|versus|vs)\b|비교|보다\s*더", re.I
 )
+_MORE = re.compile(r"\bmore (?!than\b)[a-z]+|(?<![가-힣])더\s+[가-힣]+", re.I)
 _SEQ2SEQ = re.compile(r"\b(?:seq2seq|sequence[- ]to[- ]sequence)\b|시퀀스\s*변환", re.I)
 _PARAMETRIC_ONLY = re.compile(
     r"\bparametric[- ]only\b|(?:매개변수|파라미터)(?:에|로)?만", re.I
@@ -279,7 +281,15 @@ def _lost_comparison(text, cited):
     ):
         return True
     comparison = _COMPARISON.search(text)
-    if not (comparison or _BASELINE.search(text)):
+    # 비교 대상을 생략한 '더 …'도 해당 항목이 인용한 문장에 비교 근거가 필요하다.
+    more = _MORE.search(text)
+    if more and not any(
+        pattern.search(line)
+        for line in cited
+        for pattern in (_MORE, _COMPARISON, _FASTER, _GAIN, _SPEED_GAIN)
+    ):
+        return True
+    if not (comparison or more or _BASELINE.search(text)):
         return False
 
     # 영어에서 주어와 비교 대상을 뒤집어도 숫자 집합 자체는 동일하다.

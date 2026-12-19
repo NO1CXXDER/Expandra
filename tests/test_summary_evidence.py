@@ -167,3 +167,21 @@ def test_preserve_each_pair_of_design_preferences():
         [1],
         "en",
     )
+
+
+def test_relative_benefit_must_cite_the_comparison():
+    lines = [
+        "The method uses a retrieval index.",
+        "It generates more varied output than a seq2seq baseline.",
+    ]
+    assert not supported("더 다양한 문장을 생성합니다.", lines, [1], "ko")
+    assert not supported("더 다양한 문장을 생성합니다.", lines, [2], "ko")
+    assert supported("seq2seq 모델보다 더 다양한 문장을 생성합니다.", lines, [2], "ko")
+
+
+def test_preserve_source_script_and_research_reference():
+    lines = ["Uses neural networks.", "Based on the latest research."]
+    assert not supported("최신 연구 기반", lines, [1], "ko", feature=True)
+    assert supported("최신 연구 기반", lines, [2], "ko", feature=True)
+    assert not supported("параметр 메모리", ["Parametric memory."], [1], "ko")
+    assert supported("Москва 데이터", ["Data from Москва."], [1], "ko")
