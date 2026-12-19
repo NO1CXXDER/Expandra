@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from html import unescape
 
 from markdown_it import MarkdownIt
 
@@ -15,16 +16,54 @@ SECTIONS = {
 }
 _INVISIBLE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef\u115f\u1160\u3164\uffa0]")
 _MD = MarkdownIt("commonmark")
+_HTML_HEADING = re.compile(r" {0,3}<h([1-6])(?:\s+[^>]*)?>(.*?)</h\1>\s*", re.I)
+_TITLES = {title: section for section, names in SECTIONS.items() for title in names}
 
 
 def clean(text: str) -> str:
     return _INVISIBLE.sub("", strip_control(text))
 
 
+def section_name(heading: str) -> str | None:
+    """장식과 번호를 제외하고, 같은 절의 이름을 묶은 제목까지 인식한다."""
+    title = " ".join(clean(unescape(heading)).casefold().split()).strip(" *_:")
+    title = re.sub(r"^[\W_]*(?:\d+(?:\.\d+)*[.)]\s*)?", "", title).strip(" *_")
+    names = re.split(r"\s*(?:&|/|\band\b)\s*", title)
+    section = _TITLES.get(names[0])
+    return section if all(_TITLES.get(name) == section for name in names) else None
+
+
+def _html_heading(state, start, end, silent):
+    """한 줄짜리 HTML 제목만 인식한다. 코드 블록과 주석은 파서에 맡긴다."""
+    if state.is_code_block(start):
+        return False
+    match = _HTML_HEADING.fullmatch(
+        state.src[state.bMarks[start] : state.eMarks[start]]
+    )
+    if not match:
+        return False
+    if not silent:
+        state.line = start + 1
+        tag = "h" + match[1]
+        state.push("heading_open", tag, 1).map = [start, state.line]
+        state.push("inline", "", 0).content = match[2]
+        state.push("heading_close", tag, -1)
+    return True
+
+
+_MD.block.ruler.before(
+    "html_block", "html_heading", _html_heading, {"alt": ["paragraph", "reference"]}
+)
+
+
 @dataclass(frozen=True)
 class Excerpt:
-    body: str
+    parts: tuple[tuple[bool, str], ...]
     removed: bool
+
+    @property
+    def body(self) -> str:
+        return "\n".join(content for _, content in self.parts)
 
 
 def extract(body: str) -> dict[str, Excerpt]:
@@ -37,9 +76,7 @@ def extract(body: str) -> dict[str, Excerpt]:
     for index, token in enumerate(tokens):
         if token.type == "heading_open" and token.level == 0:
             level = int(token.tag[1:])
-            heading = tokens[index + 1].content.strip(" *_:").casefold()
-            title = " ".join(heading.split())
-            section = next((k for k, names in SECTIONS.items() if title in names), None)
+            section = section_name(tokens[index + 1].content)
             if section or level <= depth:
                 active = section
                 depth = level
@@ -67,12 +104,11 @@ def extract(body: str) -> dict[str, Excerpt]:
                 content = token.content.removesuffix("\n")
             if content.strip():
                 parts = sections.setdefault(active, [])
-                parts.extend(pending.values())
+                parts.extend((False, title) for title in pending.values())
                 pending.clear()
-                parts.append(content)
+                parts.append((token.type != "inline", content))
     result = {}
     for key, parts in sections.items():
-        raw = "\n".join(parts)
-        cleaned = clean(raw)
-        result[key] = Excerpt(cleaned, cleaned != raw)
+        cleaned = tuple((code, clean(content)) for code, content in parts)
+        result[key] = Excerpt(cleaned, cleaned != tuple(parts))
     return result

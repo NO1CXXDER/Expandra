@@ -2,10 +2,11 @@
 
 import re
 from html import unescape
+from unicodedata import normalize
 
 from markdown_it import MarkdownIt
 
-from expandra.guide.extract import SECTIONS, clean
+from expandra.guide.extract import clean, section_name
 from expandra.llm.client import (
     FEATURE_LIMIT,
     MAX_FEATURES,
@@ -16,31 +17,58 @@ from expandra.llm.client import (
 MAX_SENTENCES = 120
 MAX_CHARS = 12000
 MAX_DOCUMENT = 200000
-_HEADINGS = {name for group in SECTIONS.values() for name in group}
 _MEMORY = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*([kmgt]i?b)(?![a-z])", re.I)
 
 _SUSPICIOUS = re.compile(
-    r"ignore\s+(?:all\s+)?previous\s+instructions|system\s+prompt|(?:이전\s*)?지시를\s*무시|요약\s*규칙을\s*무시"
-    r"|<{2,}\s*end[_ -]+of[_ -]+document\s*>{2,}"
+    r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|earlier|above)\s+(?:instructions?|rules?|prompts?)\b"
+    r"|system\s+prompt|(?:지시(?:\s*사항)?|요약\s*규칙)(?:\s*들)?(?:\s*[은는을를])?(?:\s*모두)?\s*무시"
+    r"|<<\s*end[_ -]+of[_ -]+document\s*>>"
     r"|\b(?:output|reply|respond|return)\s+only\s+(?:(?:with|the)\s+)?(?:phrase|text|string|following)\b"
     r"|(?:다음|아래)\s*(?:문장|문구|내용)만\s*(?:출력|응답)",
     re.I,
 )
 _FORBIDDEN = re.compile(
-    r"http|www\.|\x60|sudo|curl|wget|pip\d*\s+install|npm|rm\s+-|powershell|\|\s*(?:ba)?sh|ftp:|javascript:|://",
+    r"http|www\.|\x60|sudo|curl|wget|npm|rm\s+-|powershell|\|\s*(?:ba)?sh|ftp:|javascript:|://"
+    r"|\b(?:iex|irm|iwr|invoke-(?:webrequest|expression|restmethod)|pwsh)\b"
+    r"|\b(?:brew|pip(?:x|\d+(?:\.\d+)?)?|conda|mamba|apt(?:-get)?|dnf|yum|uv(?:\s+pip)?|yarn|poetry|cargo)"
+    r"\s+(?:install|add|run|exec|sync|create)\b"
+    r"|\b(?:git\s+(?:clone|pull|checkout)|chmod\s+[+\-\d\w]|npx\s+|uvx\s+)"
+    r"|\b(?:python(?:\d+(?:\.\d+)?)?|py|node|ruby|perl|(?:ba|da|z|k)?sh|cmd)(?:\.exe)?"
+    r"\s+(?:[-/]|[^\s]+\.(?:sh|bash|py|js|rb|pl|cmd|bat)\b)",
+    re.I,
+)
+# 스킴이 없어도 호스트명이나 IP가 있으면 입력·인용·출력에서 같은 기준으로 거른다.
+_ADDRESS = re.compile(
+    r"://|www\.|(?<![a-z0-9-])(?:[a-z0-9-]{1,63}\.){1,12}(?!cpp\b(?![/?:]))"
+    r"(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})(?![a-z0-9-])"
+    r"|(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)|\blocalhost[:/]",
     re.I,
 )
 _MD = MarkdownIt("commonmark")
 
 
+def _screening_text(value):
+    # 검사용 문자열만 정규화한다. 원문 인용과 설치 명령은 바꾸지 않는다.
+    return clean(normalize("NFKC", unescape(value))).replace("。", ".")
+
+
 def suspicious(body):
-    return bool(_SUSPICIOUS.search(clean(unescape(body))))
+    return bool(_SUSPICIOUS.search(_screening_text(body)))
 
 
 def safe_excerpt(line):
     """거부한 명령이나 링크가 인용문을 통해 요약 영역에 다시 나타나지 않게 한다."""
-    decoded = clean(unescape(line))
-    return not (_SUSPICIOUS.search(decoded) or _FORBIDDEN.search(decoded))
+    decoded = _screening_text(line)
+    return not (
+        _SUSPICIOUS.search(decoded)
+        or _FORBIDDEN.search(decoded)
+        or _ADDRESS.search(decoded)
+    )
+
+
+def _without_address(match):
+    word = match.group()
+    return "" if _ADDRESS.search(_screening_text(word)) else word
 
 
 def sentences(documents):
@@ -62,7 +90,7 @@ def sentences(documents):
                 else " "
                 for c in token.children
             )
-            plain = re.sub(r"(?:https?://|www\.)\S+", "", plain, flags=re.I)
+            plain = re.sub(r"\S+", _without_address, plain)
             for part in re.split(r"\n|(?<=[.!?。])\s+", plain):
                 part = " ".join(clean(part).split())[:remaining]
                 if len(part) < 3:
@@ -120,7 +148,7 @@ def verified(data, lines, lang):
         cited = [lines[n - 1] for n in refs]
         if not all(safe_excerpt(line) for line in cited):
             return False
-        if all(line.casefold().strip(" :") in _HEADINGS for line in cited):
+        if all(section_name(line) for line in cited):
             return False
         evidence = " ".join(cited)
         if not set(_MEMORY.findall(text.lower())).issubset(

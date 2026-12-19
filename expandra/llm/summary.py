@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from typing import NamedTuple
 
 import httpx
 
@@ -57,12 +58,25 @@ def _generate(conn, paths, mode, lang, numbered):
         return client.request(local, lang, numbered)
 
 
-def summarize(conn, key, items, emit):
+class SummaryInput(NamedTuple):
+    lines: list[str]
+    flagged: bool
+
+
+def prepare(items) -> SummaryInput:
+    """설치 안내 전에 경고할 수 있도록 원문과 마크다운을 푼 평문을 미리 검사한다."""
     docs = [
         item["summary"] if item["source"] == "arxiv" else item["body"] for item in items
     ]
     docs = [doc for doc in docs if doc]
     lines = sentences(docs)
+    return SummaryInput(
+        lines, any(suspicious(doc) for doc in docs) or suspicious(" ".join(lines))
+    )
+
+
+def summarize(conn, key, items, emit, *, prepared=None):
+    lines, flagged = prepared if prepared is not None else prepare(items)
 
     def excerpt(reason):
         emit(t("ui.result." + reason))
@@ -74,9 +88,8 @@ def summarize(conn, key, items, emit):
                 if shown == 2:
                     break
 
-    # 주석에만 있는 지시와 마크다운을 풀어야 드러나는 지시를 모두 확인한다.
-    if any(suspicious(doc) for doc in docs) or suspicious(" ".join(lines)):
-        return excerpt("suspicious")
+    if flagged:
+        return excerpt("excerpt" if prepared is not None else "suspicious")
     if not lines:
         return
     mode = os.getenv("EXPANDRA_FAKE_LLM")

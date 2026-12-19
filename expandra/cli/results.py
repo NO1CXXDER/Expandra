@@ -250,7 +250,12 @@ def source_lines(item, confirmed):
             continue
         if excerpt.removed:
             yield "    " + t("ui.result.hidden")
-        yield text(excerpt.body)
+        for is_code, content in excerpt.parts:
+            if is_code:
+                yield "    ┌─ " + t("ui.result.code")
+            yield text(content)
+            if is_code:
+                yield "    └────"
 
 
 def show(conn, tech_id):
@@ -270,6 +275,11 @@ def show(conn, tech_id):
     finally:
         conn.execute("RELEASE expandra_show")
     typer.echo(f"{line(name)}  ·  ID {key}")
+    from expandra.llm.summary import prepare, summarize
+
+    prepared = prepare(items)
+    if prepared.flagged:
+        typer.echo(t("ui.result.warning"))
     typer.echo(t("ui.result.compatibility"))
     for message in conditions(checks, detail=True):
         typer.echo(message)
@@ -277,6 +287,4 @@ def show(conn, tech_id):
     for item in items:
         for message in source_lines(item, confirmed):
             typer.echo(message)
-    from expandra.llm.summary import summarize
-
-    summarize(conn, key, items, lambda msg: typer.echo(text(msg)))
+    summarize(conn, key, items, lambda msg: typer.echo(text(msg)), prepared=prepared)
