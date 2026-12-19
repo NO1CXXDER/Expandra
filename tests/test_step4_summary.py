@@ -173,3 +173,16 @@ def test_shutdown_on_interrupt(monkeypatch):
         with server.local_server("llama-server", "a model.gguf", []):
             raise KeyboardInterrupt
     assert calls == ["terminated", "waited"]
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+def test_paper_hint_uses_only_the_actual_line_number(lang):
+    numbered = (
+        "[1] Background cites [42] We propose a diversion.\n"
+        "[2] We introduce a method called SampleName.\n"
+        "[3] We present an evaluation."
+    )
+    task = client._task(lang, numbered)
+    assert "[2]" in task
+    assert "[42]" not in task and "[3]" not in task and "SampleName" not in task
+    assert client._task(lang, "[1] Background only.") != task

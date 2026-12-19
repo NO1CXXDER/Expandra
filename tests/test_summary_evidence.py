@@ -130,3 +130,17 @@ def test_reject_scope_changes(text, line, lang):
 )
 def test_keep_supported_scope(text, line, lang):
     assert supported(text, [line], [1], lang)
+
+
+def test_feature_cannot_supply_the_missing_purpose_reference():
+    lines = [
+        "A modular toolbox for inference and training.",
+        "Its components can form an end-to-end system.",
+    ]
+    data = {
+        "purpose": {"text": "A toolbox for end-to-end systems.", "evidence": [1]},
+        "features": [{"text": "Modular components.", "evidence": [1, 2]}],
+    }
+    assert not verified(data, lines, "en")
+    data["purpose"]["evidence"].append(2)
+    assert verified(data, lines, "en")

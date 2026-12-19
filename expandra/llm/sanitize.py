@@ -140,7 +140,8 @@ _REQUIRES_MENTION = tuple(
         r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
         r"\b(?:knowledge|(?:non[- ]?)?parametric memory)\b|지식|외부\s*메모리",
         r"\b(?:inference|reasoning)\b|추론",
-        r"\b(?:file |checkpoint )?path\b|파일\s*경로",
+        r"\bpath\b|파일\s*경로",
+        r"\b(?:end[- ]to[- ]end|e2e)\b|종단\s*간|엔드투엔드",
         # 사전 학습된 모델을 제공한다는 말만으로 학습 도구까지 제공하지는 않는다.
         r"(?<!pre[- ])\btrain(?:s|ed|ing)?\b|(?:학습|훈련)\s*(?:도구|기능|지원)",
     )
