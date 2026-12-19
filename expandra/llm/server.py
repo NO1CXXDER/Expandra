@@ -1,0 +1,128 @@
+"""사용자 설정의 모델을 검증한 뒤 show 동안만 루프백 서버를 실행한다."""
+
+import hashlib
+import json
+import os
+import secrets
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from importlib.resources import files
+from pathlib import Path
+
+import httpx
+import psutil
+
+from expandra.store.settings import get_setting, set_setting
+
+
+def configured(conn):
+    model = get_setting(conn, "model.path")
+    server = get_setting(conn, "llama.server_path")
+    return (Path(server), Path(model)) if model and server else None
+
+
+def validate(conn, binary, model):
+    if (
+        not binary.is_absolute()
+        or not binary.is_file()
+        or binary.name.lower() not in ("llama-server", "llama-server.exe")
+    ):
+        raise ValueError("llama-server")
+    if not model.is_absolute() or not model.is_file():
+        raise ValueError("GGUF")
+    catalog = json.loads(
+        files("expandra")
+        .joinpath("data")
+        .joinpath("models.json")
+        .read_text(encoding="utf-8")
+    )
+    spec = next((m for m in catalog["models"] if m["file"] == model.name), None)
+    stat = model.stat()
+    if not spec or not spec["sha256"] or spec["size"] != stat.st_size:
+        raise ValueError("GGUF size")
+    check = {"size": stat.st_size, "mtime": stat.st_mtime, "sha256": spec["sha256"]}
+    try:
+        cached = json.loads(get_setting(conn, "model.checked") or "{}")
+    except ValueError:
+        cached = {}
+    if check != cached:
+        with model.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != spec["sha256"] or model.stat().st_mtime_ns != stat.st_mtime_ns:
+            raise ValueError("GGUF hash")
+        set_setting(conn, "model.checked", json.dumps(check))
+    return catalog["llama_server"]["args"]
+
+
+def _available_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@contextmanager
+def local_server(binary, model, args):
+    port = _available_port()
+    key = secrets.token_hex(32)
+    env = {
+        k: os.environ[k]
+        for k in ("HOME", "PATH", "TMPDIR", "TEMP", "SystemRoot", "LANG")
+        if k in os.environ
+    }
+    env["LLAMA_API_KEY"] = key
+    command = [
+        str(binary),
+        "-m",
+        str(model),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "-c",
+        "8192",
+        "-t",
+        str(psutil.cpu_count(logical=False) or 1),
+        *args,
+        "--offline",
+        "--no-webui",
+        "--parallel",
+        "1",
+    ]
+    with httpx.Client(
+        base_url=f"http://127.0.0.1:{port}",
+        trust_env=False,
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=120,
+    ) as client:
+        proc = subprocess.Popen(
+            command,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 60
+            while proc.poll() is None and time.monotonic() < deadline:
+                try:
+                    if (
+                        client.get("/health", timeout=1).status_code == 200
+                        and proc.poll() is None
+                    ):
+                        break
+                except httpx.TransportError:
+                    pass
+                time.sleep(0.2)
+            else:
+                raise TimeoutError("llama-server")
+            yield client
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()

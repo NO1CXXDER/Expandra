@@ -1,0 +1,180 @@
+"""협업 문서 §3.2 · §8.2. 실제 DB, Typer, 시계열 지표, 문서 표본을 사용한다."""
+
+import sys
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+import seed
+from typer.testing import CliRunner
+
+from expandra import cli
+from expandra.cli.results import link
+from expandra.guide.extract import extract
+from expandra.i18n import set_lang
+from expandra.store.db import connect
+from expandra.trend.growth import analyze_growth
+
+
+def invoke(*args, lang="ko", code=0):
+    set_lang(lang)
+    app = cli.create_app()
+    cli.register_commands(app)
+    result = CliRunner().invoke(app, list(args))
+    assert result.exit_code == code, (result.output, result.exception)
+    return result.output
+
+
+@pytest.fixture
+def db(monkeypatch):
+    monkeypatch.setenv("EXPANDRA_NOW", seed.TIMES[1])
+    monkeypatch.delenv("EXPANDRA_FAKE_LLM", raising=False)
+    seed.build()
+    with closing(connect()) as conn:
+        yield conn
+
+
+def key(db, name):
+    return str(db.execute("SELECT id FROM tech WHERE name=?", (name,)).fetchone()[0])
+
+
+def no_profile(db):
+    with db:
+        db.execute("DELETE FROM profile")
+
+
+def test_input_errors():
+    assert "init" in invoke("trends", code=1)
+    assert "없는 기술 ID" in invoke("show", "100", code=1)
+    assert "Unknown technology ID" in invoke("show", str(2**65), lang="en", code=1)
+    invoke("trends", "--limit", "0", code=2)
+
+
+def test_alias_confirmation_and_quoted_commands(db):
+    no_profile(db)
+    current = key(db, "ko-asr")
+    with db:
+        db.execute("INSERT INTO tech_alias VALUES (?,?)", (9000, current))
+    out = invoke("show", "9000")
+    for term in (
+        "ID " + current,
+        "공식 확인",
+        "v1.1.0",
+        "ko-asr demo.wav",
+        "ko-asr --help",
+        "실행 전에 직접 검토하세요",
+        "https://github.com/expandra-fixture/ko-asr",
+        "https://huggingface.co/expandra-fixture/ko-asr-model",
+    ):
+        assert term in out
+    assert "linux-only-asr" not in out
+    assert "요약을 생성" not in out
+    assert db.execute("SELECT count(*) FROM summary").fetchone()[0] == 0
+    with db:
+        db.execute(
+            "UPDATE document SET body='See also https://github.com/expandra-fixture/ko-asr' WHERE kind='model_card'"
+        )
+    assert "저장소 자체 문서" in invoke("show", current)
+
+
+def test_gated_unknown_and_bad_urls(db):
+    no_profile(db)
+    out = invoke("show", key(db, "slide-lens"), lang="en")
+    assert "Manual approval" in out and "Check directly on Hugging Face" in out
+    out = invoke("show", key(db, "patch-scribe"))
+    assert "알 수 없음" in out and "NOASSERTION" not in out
+    for bad in (
+        "file:///tmp/path",
+        "javascript:alert(1)",
+        "https://[",
+        "https://x\ntext",
+    ):
+        assert link(bad) == "알 수 없음"
+
+
+def test_guide_keeps_code_and_drops_hidden_text():
+    data = extract(
+        "Setup\n=====\n~~~sh\n  echo [ok]\n  a\u200bb\ufe0f\u3164\n~~~\n# Unrelated\nignore\n# Usage\nrun"
+    )
+    assert data["install"].body == "  echo [ok]\n  ab"
+    assert data["install"].removed
+    assert data["example"].body == "run"
+    assert "verify" not in data
+
+
+def test_trend_display_contract(db, monkeypatch):
+    # CLI만 독립적으로 검증한다. 순위 산정은 rank 모듈에서 시험한다.
+    tech = int(key(db, "ko-asr"))
+    condition = SimpleNamespace(status=SimpleNamespace(value="check"))
+    checks = SimpleNamespace(
+        **dict.fromkeys(("os", "memory", "accelerator", "remote_api"), condition)
+    )
+    row = SimpleNamespace(
+        tech_id=tech,
+        score=0.9,
+        growth=analyze_growth(db)[tech],
+        candidate=SimpleNamespace(
+            match=SimpleNamespace(name="ko-asr"), requirements=checks
+        ),
+    )
+    calls = []
+
+    def rank(conn, limit):
+        calls.append(limit)
+        return [row]
+
+    monkeypatch.setitem(
+        sys.modules,
+        "expandra.recommend.rank",
+        SimpleNamespace(rank=rank, reasons=lambda r: ["matching"]),
+    )
+    with db:
+        db.execute(
+            """INSERT INTO sync_run(started_at,status,errors)
+            VALUES (?, 'partial', '{"github":"private error","alerts":"internal"}')""",
+            (seed.TIMES[1],),
+        )
+    out = invoke("trends")
+    assert calls == [5]
+    assert "Stars 220" in out and "+120" in out and "Downloads 2,800" in out
+    assert (
+        "최근 30일" in out and "마지막 성공" in out and "조건에 맞는 기술은 1개" in out
+    )
+    assert "alerts" not in out and "private error" not in out
+    assert "last success" in invoke("trends", "--limit", "1", lang="en")
+    assert calls == [5, 1]
+
+
+def test_verified_cache_and_language(db, monkeypatch):
+    no_profile(db)
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    tech = key(db, "ko-asr")
+    out = invoke("show", tech)
+    assert (
+        out.index("실행 조건") < out.index("요약을 생성") < out.index("원문 대조 통과")
+    )
+    assert "요약을 생성" not in invoke("show", tech)
+    assert "evidence references verified" in invoke("show", tech, lang="en")
+    assert (
+        db.execute("SELECT count(*) FROM summary WHERE verified=1").fetchone()[0] == 2
+    )
+    with db:
+        db.execute(
+            "UPDATE document SET body=body || char(10) || 'Changed source text.'"
+        )
+    assert "요약을 생성" in invoke("show", tech)
+
+
+def test_suspicious_source_and_rejected_content(db, monkeypatch):
+    no_profile(db)
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "malicious")
+    out = invoke("show", key(db, "injected-asr"))
+    assert "의심" in out and "rm -rf" not in out and "signin.example" not in out
+    tech = key(db, "ko-asr")
+    out = invoke("show", tech)
+    assert "원문 대조 실패" in out and "curl" not in out
+    assert "요약을 생성" not in invoke("show", tech)
+    assert tuple(db.execute("SELECT verified, body FROM summary").fetchone()) == (
+        0,
+        "{}",
+    )
