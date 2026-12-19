@@ -111,6 +111,7 @@ def test_list_item_can_be_cited_along_with_its_introduction():
         ("Speech recognition model.", "구두 인식", "음성 인식"),
         ("Searches dense vectors.", "밀도 벡터", "밀집 벡터"),
         ("Transcribes Korean speech.", "한국어 구두를", "한국어 음성을"),
+        ("Pretrained transformers.", "전개 모델", "트랜스포머 모델"),
         ("Pretrained transformers.", "사전 학습된 전개자", "사전 학습된 트랜스포머"),
         ("CPU inference.", "CPU 인ference", "CPU 추론"),
         ("Uses CNNs.", "콜로네럴 네트워크(CNN)", "합성곱 신경망(CNN)"),
@@ -278,3 +279,28 @@ def test_training_languages_do_not_imply_translation_support():
     assert not verified(data, lines, "ko")
     data["purpose"]["evidence"].append(2)
     assert verified(data, lines, "ko")
+
+
+@pytest.mark.parametrize(
+    ("claim", "unrelated", "support", "lang"),
+    [
+        ("오프라인 처리", "Processes audio locally.", "Works offline.", "ko"),
+        ("검색 효율을 높입니다.", "Uses a GPU.", "Improves search efficiency.", "ko"),
+        ("향상된 정확도를 제공합니다.", "Uses a GPU.", "Improved accuracy.", "ko"),
+        (
+            "Boosts accuracy.",
+            "Predicts adjacent sentences.",
+            "Improves accuracy.",
+            "en",
+        ),
+        (
+            "A faster engine.",
+            "Faster-example uses a fast engine.",
+            "A faster engine.",
+            "en",
+        ),
+    ],
+)
+def test_implementation_does_not_prove_benefits(claim, unrelated, support, lang):
+    assert not check(claim, unrelated, lang)
+    assert check(claim, support, lang)
