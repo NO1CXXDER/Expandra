@@ -11,6 +11,12 @@ from importlib.resources import files
 log = logging.getLogger(__name__)
 
 LANGS = ("ko", "en")
+SOURCE_NAMES = {
+    "github": "GitHub",
+    "huggingface": "Hugging Face",
+    "arxiv": "arXiv",
+    "hackernews": "Hacker News",
+}
 _FILES = ("collect.json", "ui.json")
 
 _lang = "ko"

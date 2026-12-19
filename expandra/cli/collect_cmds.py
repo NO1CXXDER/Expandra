@@ -6,6 +6,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
+from expandra.cli.layout import UserCommand
+from expandra.cli.usage import BadValue
 from expandra.common.timeutil import parse_interval
 from expandra.i18n import t
 from expandra.monitor.alerts import alert_lines, load_alerts
@@ -31,7 +33,7 @@ def _echo(line: str) -> None:
 
 def _check_interval(value: str | None) -> str | None:
     if value is not None and parse_interval(value) is None:
-        raise typer.BadParameter(t("collect.watch.bad_interval", value=value))
+        raise BadValue("collect.watch.bad_interval", value)
     return value
 
 
@@ -58,7 +60,7 @@ def _show_summary(report: RunReport) -> None:
 
 
 def register(app: typer.Typer) -> None:
-    @app.command("sync", help=t("collect.sync.help"))
+    @app.command("sync", cls=UserCommand, help=t("collect.sync.help"))
     def sync() -> None:
         conn = connect()
         try:
@@ -81,7 +83,7 @@ def register(app: typer.Typer) -> None:
         if report.status == "failed":
             raise typer.Exit(2)
 
-    @app.command("watch", help=t("collect.watch.help"))
+    @app.command("watch", cls=UserCommand, help=t("collect.watch.help"))
     def watch(
         interval: Annotated[
             str | None,

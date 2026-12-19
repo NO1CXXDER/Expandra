@@ -6,20 +6,15 @@ from urllib.parse import urlsplit
 import typer
 from rich.markup import render
 
+from expandra.cli.layout import grouped, output_width
 from expandra.common.limits import SOURCES
 from expandra.common.text import for_terminal
 from expandra.common.timeutil import parse_utc
 from expandra.guide.extract import SECTIONS, clean, extract
-from expandra.i18n import t
+from expandra.i18n import SOURCE_NAMES, t
 from expandra.refine.merge import current_tech_id, declared_links, official_url
 from expandra.trend.change import Status
 
-NAMES = {
-    "github": "GitHub",
-    "huggingface": "Hugging Face",
-    "arxiv": "arXiv",
-    "hackernews": "Hacker News",
-}
 METRICS = {
     "stars": "Stars",
     "forks": "Forks",
@@ -82,7 +77,7 @@ def problems(conn):
             if source in remaining and source in failed:
                 yield t(
                     "ui.result.failed",
-                    source=NAMES[source],
+                    source=SOURCE_NAMES[source],
                     last=local_time(states.get(source)),
                 )
         remaining.difference_update(saved, failed)
@@ -99,13 +94,13 @@ def conditions(checks, detail=False):
         yield t("ui.result." + key) + " · " + t("ui.result." + condition.status.value)
         if detail:
             for e in condition.evidence:
-                yield f"  {NAMES[e.source]} L{e.line}  {line(e.quote)}"
+                yield f"  {SOURCE_NAMES[e.source]} L{e.line}  {line(e.quote)}"
     if detail:
         for size in checks.estimated_bytes.values():
             yield t("ui.result.estimate", size=f"{size / 1e9:.2f}")
 
 
-def metrics(item):
+def metrics(item, *, width=None, prefix=""):
     parts = []
     for name, m in item.metrics.items():
         label = METRICS[name]
@@ -127,7 +122,11 @@ def metrics(item):
         parts.append(f"{label} {value} ({delta})")
     if item.downloads_30d is not None:
         parts.append(t("ui.result.month", count=f"{item.downloads_30d:,}"))
-    return " · ".join(parts) or t("ui.result.no_metric")
+    if not parts:
+        parts.append(t("ui.result.no_metric"))
+    if prefix:
+        parts[0] = f"{prefix}  {parts[0]}"
+    return grouped(parts, " · ", width, "   " if prefix else "")
 
 
 def trends(conn, limit):
@@ -140,17 +139,24 @@ def trends(conn, limit):
     typer.echo(t("ui.result.top", count=len(rows)))
     for message in problems(conn):
         typer.echo(message)
+    width = output_width()
+    if not rows:
+        stored = conn.execute("SELECT 1 FROM tech LIMIT 1").fetchone()
+        hint = t("ui.result.no_match" if stored else "ui.result.empty")
+        typer.echo(grouped([hint], " ", width, ""))
+        return
     for pos, row in enumerate(rows, 1):
         match = row.candidate.match
+        title = f"{pos}. {line(match.name)}"
+        score = t("ui.result.score", value=f"{float(row.score):.2f}")
         typer.echo(
-            f"\n{pos}. {line(match.name)}  ·  ID {row.tech_id}  ·  {float(row.score):.2f}"
+            "\n" + grouped([title, f"ID {row.tech_id}", score], "  ·  ", width, "")
         )
-        typer.echo(
-            "   " + " / ".join(render(s, emoji=False).plain for s in reasons(row))
-        )
-        typer.echo("   " + "   ".join(conditions(row.candidate.requirements)))
+        reasons_text = (render(s, emoji=False).plain for s in reasons(row))
+        typer.echo(grouped(reasons_text, " / ", width))
+        typer.echo(grouped(conditions(row.candidate.requirements), "   ", width))
         for item in row.growth.items:
-            typer.echo(f"   {NAMES[item.source]}  {metrics(item)}")
+            typer.echo(metrics(item, width=width, prefix=SOURCE_NAMES[item.source]))
     if len(rows) < limit:
         typer.echo(t("ui.result.short", limit=limit, count=len(rows)))
 
@@ -196,7 +202,7 @@ def official(items):
 def source_lines(item, confirmed):
     source = item["source"]
     url = link(item["url"])
-    yield f"\n{NAMES[source]} · {line(item['external_id'])}"
+    yield f"\n{SOURCE_NAMES[source]} · {line(item['external_id'])}"
     yield url
     yield t("ui.result.date", date=local_time(item["published_at"]))
     if item["summary"]:
