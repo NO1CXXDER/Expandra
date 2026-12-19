@@ -9,6 +9,8 @@
 
 - `day2`는 `day1`의 24시간 뒤다. 지표가 늘고, 출처마다 새 항목이 생기고, `ko-asr`의 새
   릴리스가 나온다.
+- 지표 갱신(§3.1)용으로 저장소와 모델마다 하나씩 조회한 응답(`repo__...`, `model__...`)도
+  만든다. 값은 같은 날의 검색 응답과 같다. HN은 검색과 갱신이 같은 글 파일을 읽는다.
 - README와 모델 카드는 만들지 않는다. §4.8 항목의 것은 B가 `tests/fixtures/docs/`에 만든다.
   나머지는 '없음'(404)이다.
 - 용어는 기본 수집 분야(`llm`, `agents`), `speech-recognition` 분야, `ai_keywords`의 것이다
@@ -273,6 +275,9 @@ def _github(day: int, now: datetime) -> dict[str, tuple[object, dict]]:
         }
         name = fixture_name("release", f"{OWNER}/{repo}", ext="json")
         files[name] = (body, _github_limit("core", 58 - number, now))
+    for number, row in enumerate(rows):
+        name = fixture_name("repo", row["full_name"], ext="json")
+        files[name] = (row, _github_limit("core", 50 - number, now))
     return files
 
 
@@ -326,15 +331,20 @@ def _huggingface(day: int, now: datetime) -> dict[str, tuple[object, dict]]:
         f"task__{task}": [row for row in liked if row.get("pipeline_tag") == task]
         for task in TASKS
     }
+    files: dict[str, object] = {
+        fixture_name("models", name, ext="json"): models[:HF_ROWS]
+        for name, models in found.items()
+    }
+    files |= {fixture_name("model", row["id"], ext="json"): row for row in rows}
     return {
-        fixture_name("models", name, ext="json"): (
-            models[:HF_ROWS],
+        name: (
+            body,
             {
                 "ratelimit": f'"api";r={499 - number};t=240',
                 "ratelimit-policy": '"fixed window";"api";q=500;w=300',
             },
         )
-        for number, (name, models) in enumerate(found.items())
+        for number, (name, body) in enumerate(files.items())
     }
 
 

@@ -1,0 +1,30 @@
+{
+ "id": 900000005,
+ "name": "tiny-whisper-server",
+ "full_name": "expandra-fixture/tiny-whisper-server",
+ "private": false,
+ "visibility": "public",
+ "owner": {
+  "login": "expandra-fixture",
+  "type": "Organization"
+ },
+ "html_url": "https://github.com/expandra-fixture/tiny-whisper-server",
+ "description": "Small HTTP server around Whisper models",
+ "fork": false,
+ "created_at": "2026-11-11T09:00:00Z",
+ "homepage": null,
+ "stargazers_count": 281,
+ "language": "Go",
+ "forks_count": 19,
+ "archived": false,
+ "license": {
+  "key": "bsd-3-clause",
+  "name": "BSD-3-Clause",
+  "spdx_id": "BSD-3-Clause"
+ },
+ "topics": [
+  "asr",
+  "whisper"
+ ],
+ "default_branch": "main"
+}

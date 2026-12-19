@@ -1,0 +1,28 @@
+{
+ "_id": "000000000000000000000002",
+ "id": "expandra-fixture/meeting-asr-en",
+ "likes": 120,
+ "downloads": 9100,
+ "downloadsAllTime": 15800,
+ "gated": false,
+ "createdAt": "2026-11-05T02:00:00.000Z",
+ "tags": [
+  "safetensors",
+  "automatic-speech-recognition",
+  "en",
+  "license:mit"
+ ],
+ "pipeline_tag": "automatic-speech-recognition",
+ "cardData": {
+  "license": "mit",
+  "language": [
+   "en"
+  ]
+ },
+ "safetensors": {
+  "parameters": {
+   "F16": 151000000
+  },
+  "total": 151000000
+ }
+}

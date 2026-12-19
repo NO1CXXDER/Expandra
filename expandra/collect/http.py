@@ -417,9 +417,8 @@ class SourceClient:
             with path.open(encoding="utf-8", newline="") as file:
                 return file.read()
         except (OSError, UnicodeDecodeError):
-            raise SourceError(
-                f"{self.source}: unreadable fixture {path.name}"
-            ) from None
+            # 파일 이름에는 검색어가 들어 있다(§5.1).
+            raise SourceError(f"{self.source}: unreadable fixture") from None
 
     def _fixture_headers(self, folder: Path, name: str) -> dict[str, str]:
         path = folder / "headers.json"

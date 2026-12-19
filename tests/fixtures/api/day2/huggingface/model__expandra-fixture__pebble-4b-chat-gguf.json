@@ -1,0 +1,21 @@
+{
+ "_id": "00000000000000000000000a",
+ "id": "expandra-fixture/pebble-4b-chat-gguf",
+ "likes": 211,
+ "downloads": 15900,
+ "downloadsAllTime": 23900,
+ "gated": false,
+ "createdAt": "2026-11-02T02:00:00.000Z",
+ "tags": [
+  "text-generation",
+  "en",
+  "license:other"
+ ],
+ "pipeline_tag": "text-generation",
+ "cardData": {
+  "license": "other",
+  "language": [
+   "en"
+  ]
+ }
+}
