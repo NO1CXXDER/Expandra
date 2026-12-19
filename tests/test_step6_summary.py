@@ -291,3 +291,20 @@ def test_unspecified_purpose_has_no_arbitrary_citation(db, monkeypatch, lang):
         assert t("ui.result.purpose_unconfirmed") in out
         assert "[1]" not in out and "[2] Requires 8 GB RAM." in out
     assert generate.call_count == 1
+
+
+def test_cached_unsupported_feature_rejects_whole_summary(db, monkeypatch):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "Transcribes audio. Supports CPU inference."
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {"text": "Transcribes audio.", "evidence": [1]},
+        "features": [{"text": "Supports low-power devices.", "evidence": [2]}],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]

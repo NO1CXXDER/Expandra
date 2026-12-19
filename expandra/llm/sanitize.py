@@ -115,10 +115,18 @@ def sentences(documents):
     return result
 
 
-# 플랫폼명 오역을 차단한다. 문장 전체의 사실성을 판정하는 규칙은 아니다.
-_PLATFORMS = tuple(
+# 지원 환경과 성능 등을 입력 방식이나 구현 기술만 보고 추정하지 않도록 한다.
+# 각 표현은 해당 주장에 인용된 문장에서만 확인한다.
+_REQUIRES_MENTION = tuple(
     re.compile(pattern, re.I)
     for pattern in (
+        r"\blow[- ]power\b|저전력",
+        r"\bcloud\b|클라우드",
+        r"\bhigh[- ]performance\b|고성능",
+        r"\boptimi[sz](?:ed|ation)\b|최적화",
+        r"\balign(?:s|ed|ing|ment)?\b|표현\s*정렬",
+        r"\b(?:command[- ]line|cli)\b|명령줄",
+        r"\bserial(?:ly)?\b|\bsequential(?:ly)?\b|직렬(?!화)|순차",
         r"mobile|모바일|스마트폰",
         r"android|안드로이드",
         r"\bios\b|아이폰",
@@ -127,6 +135,35 @@ _PLATFORMS = tuple(
         r"windows|윈도우?",
     )
 )
+
+_META_PURPOSE = re.compile(
+    r"^(?:이\s*|본\s*)?문서[는가].*(?:설명|소개|정리|요약)"
+    r"|^(?:this|the) (?:document|readme) (?:describes|introduces|summarizes|explains)\b",
+    re.I,
+)
+_FINE_TUNING = re.compile(r"\bfine[- ]?tun\w*|미세\s*조정|파인\s*튜닝", re.I)
+_CONDITIONAL_TUNING = re.compile(
+    r"\b(?:when|if|after) fine[- ]?tuned\b|미세\s*조정(?:하면|한 후|할 때)", re.I
+)
+_EFFECTIVE = re.compile(r"\beffective\b|효과적|효과가", re.I)
+_MODE = re.compile(r"\bmodes?\b|모드", re.I)
+_COMPARISON = re.compile(
+    r"\b(?:surpass\w*|outperform\w*|better than)\b|능가|뛰어넘", re.I
+)
+_MEMORY_SAVING = re.compile(
+    r"\b(?:less|lower|reduc\w*)\s+(?:the\s+)?(?:gpu\s+)?memory\b|메모리.{0,12}(?:절감|줄|감소)",
+    re.I,
+)
+_UNQUALIFIED_LABELS = re.compile(
+    r"\bwithout (?:using )?(?:any )?labell?ed (?:examples|data|samples)\b", re.I
+)
+_TASK_SPECIFIC = re.compile(r"\btask[- ]specific\b", re.I)
+_LANGUAGE_SUPPORT = re.compile(
+    r"\bsupports? (?:multiple languages|multilingual)\b|(?:다국어|여러 언어|다양한 언어)를?\s*지원",
+    re.I,
+)
+_LANGUAGE_SPLIT = re.compile(r"\benglish[- ]only\b|영어(?:만| 전용)", re.I)
+_FRAGMENT = re.compile(r"\b(?:is|are|was|were|using|with|for|the|of)$", re.I)
 
 _BROKEN_END = re.compile(
     r"[,;:，、…\-/(]$|\.\.\.$|\d+[kmb]-[a-z]\.$"
@@ -190,6 +227,43 @@ def _quantities(value):
         yield number, unit, bound
 
 
+def _lost_condition(text, cited):
+    """조건이 붙은 성능 주장을 무조건적인 특성으로 바꿨는지 검사한다."""
+    # 학습 데이터의 언어 구분만으로 모든 모델의 다국어 지원을 추론할 수 없다.
+    if _LANGUAGE_SUPPORT.search(text) and any(
+        _LANGUAGE_SPLIT.search(line) for line in cited
+    ):
+        if not any(_LANGUAGE_SUPPORT.search(line) for line in cited):
+            return True
+    for line in cited:
+        if (
+            _EFFECTIVE.search(text)
+            and _CONDITIONAL_TUNING.search(line)
+            and not _FINE_TUNING.search(text)
+        ):
+            return True
+        if (
+            _COMPARISON.search(text)
+            and _COMPARISON.search(line)
+            and _MODE.search(line)
+            and not _MODE.search(text)
+        ):
+            return True
+        if _MEMORY_SAVING.search(text) and re.search(r"\bgpu memory\b", line, re.I):
+            if not re.search(r"\bgpu\b", text, re.I) or (
+                _POSSIBLE.search(line) and not _POSSIBLE.search(text)
+            ):
+                return True
+        # 특정 데이터셋의 레이블 표본을 쓰지 않았다는 말은 모든 레이블을 배제하지 않는다.
+        if _UNQUALIFIED_LABELS.search(text) and re.search(
+            r"\bwithout\b.{0,80}\b(?:original|\d[\d.,]*[km]?)\s+labell?ed\b",
+            line,
+            re.I,
+        ):
+            return True
+    return False
+
+
 def _supported(text, cited):
     """알려진 단위·용어 오류를 거른다. 주장 전체의 의미 일치까지 보장하지 않는다."""
     evidence = " ".join(cited)
@@ -206,6 +280,11 @@ def _supported(text, cited):
     if re.search(r"(?:어휘|단어)(?:를| 단위로?)?\s*번역", text) and not re.search(
         r"\b(?:words?|lexical|vocabulary)\b|어휘|단어", evidence, re.I
     ):
+        return False
+    # 과제에 맞춘 설계와 특이한 설계를 구별한다.
+    if "특이한" in text and _TASK_SPECIFIC.search(evidence):
+        return False
+    if _lost_condition(text, cited):
         return False
     quantities = set(_quantities(text))
     if quantities:
@@ -230,7 +309,7 @@ def _supported(text, cited):
         _MEMORY.findall(evidence.lower())
     ):
         return False
-    return not any(p.search(text) and not p.search(evidence) for p in _PLATFORMS)
+    return not any(p.search(text) and not p.search(evidence) for p in _REQUIRES_MENTION)
 
 
 def verified(data, lines, lang):
@@ -248,6 +327,8 @@ def verified(data, lines, lang):
             or len(text) > (FEATURE_LIMIT if i else PURPOSE_LIMIT)
         ):
             return False
+        if i == 0 and _META_PURPOSE.search(text.strip()):
+            return False
         if not _complete(text, FEATURE_LIMIT if i else PURPOSE_LIMIT, lang):
             return False
         if clean(text) != text or not safe_excerpt(text):
@@ -262,7 +343,10 @@ def verified(data, lines, lang):
         if not all(safe_excerpt(line) for line in cited):
             return False
         # 콜론으로 끝나는 설명 문장도 있다. 단순 목록 도입부만으로는 항목을 입증할 수 없다.
-        if all(section_name(line) or _LIST_INTRO.search(line) for line in cited):
+        if all(
+            section_name(line) or _LIST_INTRO.search(line) or _FRAGMENT.search(line)
+            for line in cited
+        ):
             return False
         if not _supported(text, cited):
             return False

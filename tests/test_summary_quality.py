@@ -110,6 +110,10 @@ def test_list_item_can_be_cited_along_with_its_introduction():
     [
         ("Speech recognition model.", "구두 인식", "음성 인식"),
         ("Searches dense vectors.", "밀도 벡터", "밀집 벡터"),
+        ("Transcribes Korean speech.", "한국어 구두를", "한국어 음성을"),
+        ("Pretrained transformers.", "사전 학습된 전개자", "사전 학습된 트랜스포머"),
+        ("CPU inference.", "CPU 인ference", "CPU 추론"),
+        ("Uses CNNs.", "콜로네럴 네트워크(CNN)", "합성곱 신경망(CNN)"),
         ("Computer vision tasks.", "컴퓨터 비주얼", "컴퓨터 비전"),
     ],
 )
@@ -119,3 +123,141 @@ def test_display_terms_only_from_cited_text(source, variant, preferred):
     assert display_text(claim, ["Other.", source], "ko") == preferred
     assert display_text(claim, ["Other.", source], "en") == variant
     assert claim["text"] == variant
+
+
+@pytest.mark.parametrize(
+    ("claim", "insufficient", "support", "lang"),
+    [
+        (
+            "패치를 직렬로 처리합니다.",
+            "Takes a sequence of patches.",
+            "Processes patches serially.",
+            "ko",
+        ),
+        (
+            "고성능 검색을 지원합니다.",
+            "Searches on GPU.",
+            "High-performance search.",
+            "ko",
+        ),
+        (
+            "대용량 처리에 최적화된 구조입니다.",
+            "Processes large sets.",
+            "Optimized for large sets.",
+            "ko",
+        ),
+        (
+            "Aligns image and text representations.",
+            "Trained on image and text pairs.",
+            "Learns image-text alignment.",
+            "en",
+        ),
+        (
+            "Runs on low-power devices.",
+            "Runs on CPU.",
+            "Runs on low-power devices.",
+            "en",
+        ),
+        ("No cloud transfer.", "Processes audio locally.", "No cloud transfer.", "en"),
+        (
+            "번역에 효과적입니다.",
+            "Effective when fine-tuned for translation.",
+            "Effective for translation.",
+            "ko",
+        ),
+        (
+            "특이한 구조입니다.",
+            "A task-specific architecture.",
+            "An unusual architecture.",
+            "ko",
+        ),
+    ],
+)
+def test_only_cited_lines_can_support_claim(claim, insufficient, support, lang):
+    data = {"purpose": {"text": claim, "evidence": [1]}, "features": []}
+    assert not verified(data, [insufficient, support], lang)
+    data["purpose"]["evidence"] = [2]
+    assert verified(data, [insufficient, support], lang)
+
+
+@pytest.mark.parametrize(
+    ("text", "source", "lang"),
+    [
+        ("패치 시퀀스를 입력합니다.", "Takes a sequence of patches.", "ko"),
+        ("직렬화 형식입니다.", "A serialization format.", "ko"),
+        ("특정 과제에 맞춘 구조입니다.", "A task-specific architecture.", "ko"),
+        (
+            "미세 조정하면 번역에 효과적입니다.",
+            "Effective when fine-tuned for translation.",
+            "ko",
+        ),
+        ("이 모델은 문서를 요약합니다.", "Summarizes documents.", "ko"),
+        ("The model summarizes documents.", "Summarizes documents.", "en"),
+    ],
+)
+def test_supported_tasks_and_conditions(text, source, lang):
+    assert check(text, source, lang)
+
+
+@pytest.mark.parametrize(
+    ("text", "lang"),
+    [
+        ("문서는 모델의 기능을 설명합니다.", "ko"),
+        ("This README describes a model.", "en"),
+    ],
+)
+def test_document_description_is_not_a_purpose(text, lang):
+    assert not check(text, "The model summarizes articles.", lang)
+
+
+def test_heading_and_truncated_sentence_are_not_evidence():
+    data = {
+        "purpose": {"text": "An official model CLI.", "evidence": [1, 2]},
+        "features": [],
+    }
+    lines = ["Our official model is", "Verify", "An official model CLI."]
+    assert not verified(data, lines, "en")
+    data["purpose"]["evidence"].append(3)
+    assert verified(data, lines, "en")
+
+
+@pytest.mark.parametrize(
+    ("source", "overstatement", "qualified", "lang"),
+    [
+        (
+            "It surpasses earlier models in fast mode.",
+            "It surpasses earlier models.",
+            "It surpasses earlier models in fast mode.",
+            "en",
+        ),
+        (
+            "It can reduce GPU memory requirements.",
+            "It achieves lower memory usage.",
+            "It can reduce GPU memory usage.",
+            "en",
+        ),
+        (
+            "It can reduce GPU memory requirements.",
+            "It reduces GPU memory usage.",
+            "It may reduce GPU memory usage.",
+            "en",
+        ),
+        (
+            "Tested without using the original 32 labeled examples.",
+            "Tested without using any labeled examples.",
+            "Tested without the original 32 labeled examples.",
+            "en",
+        ),
+        (
+            "Models trained on either English-only or multilingual data.",
+            "영어만 또는 다국어 데이터로 훈련되어 다양한 언어를 지원합니다.",
+            "영어 전용 또는 다국어 데이터로 훈련했습니다.",
+            "ko",
+        ),
+    ],
+)
+def test_preserve_scope_of_performance_and_training(
+    source, overstatement, qualified, lang
+):
+    assert not check(overstatement, source, lang, feature=True)
+    assert check(qualified, source, lang, feature=True)
