@@ -56,8 +56,9 @@ def test_search_terms_contract():
         assert len(values) == len(set(values))
 
 
-def test_filter_relevant_stub_returns_input():
-    assert filter_relevant(None, [3, 1, 2]) == [3, 1, 2]
+def test_filter_relevant_fails_closed(caplog):
+    assert filter_relevant(None, [3, 1, 2]) == []
+    assert caplog.records
     assert filter_relevant(None, None) == []  # §4.1의 2번: 밖으로 던지지 않는다
 
 
