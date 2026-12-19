@@ -21,7 +21,7 @@
       "name": {"ko": "검색 증강 생성", "en": "Retrieval-augmented generation"},
       "default": false,
       "github_topics": ["rag", "retrieval-augmented-generation"],
-      "hf_tasks": ["question-answering", "sentence-similarity"],
+      "hf_tasks": ["question-answering"],
       "arxiv_categories": ["cs.IR", "cs.CL"],
       "keywords": ["retrieval augmented generation", "retrieval-augmented generation", "rag"]
     },

@@ -67,7 +67,8 @@ def test_keyword_boundary_and_regular_plurals(text, term, expected):
             "text-generation",
             {"llm", "coding-assistant"},
         ),
-        ("huggingface", "Index", [], "sentence-similarity", set()),
+        ("huggingface", "all-MiniLM-L6-v2", [], "sentence-similarity", {"embeddings"}),
+        ("huggingface", "Index", [], "question-answering", {"rag"}),
         (
             "huggingface",
             "Model",
