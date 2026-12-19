@@ -1,0 +1,117 @@
+{
+ "release__expandra-fixture__ko-asr.json": {
+  "x-ratelimit-remaining": "58",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "release__expandra-fixture__linux-only-asr.json": {
+  "x-ratelimit-remaining": "57",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "release__expandra-fixture__task-orchard.json": {
+  "x-ratelimit-remaining": "56",
+  "x-ratelimit-reset": "1797566400",
+  "x-ratelimit-resource": "core"
+ },
+ "search__keyword__agent.json": {
+  "x-ratelimit-remaining": "7",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__ai_agent.json": {
+  "x-ratelimit-remaining": "5",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__diffusion.json": {
+  "x-ratelimit-remaining": "6",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__language_model.json": {
+  "x-ratelimit-remaining": "8",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__large_language_model.json": {
+  "x-ratelimit-remaining": "7",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__llm.json": {
+  "x-ratelimit-remaining": "6",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__llm_agent.json": {
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__machine_learning.json": {
+  "x-ratelimit-remaining": "5",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__multi-agent.json": {
+  "x-ratelimit-remaining": "8",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__speech-to-text.json": {
+  "x-ratelimit-remaining": "5",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__speech_recognition.json": {
+  "x-ratelimit-remaining": "6",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__tool_calling.json": {
+  "x-ratelimit-remaining": "7",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__keyword__whisper.json": {
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__ai-agents.json": {
+  "x-ratelimit-remaining": "7",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__asr.json": {
+  "x-ratelimit-remaining": "8",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__large-language-models.json": {
+  "x-ratelimit-remaining": "8",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__llm-agents.json": {
+  "x-ratelimit-remaining": "6",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__llm.json": {
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__multi-agent-systems.json": {
+  "x-ratelimit-remaining": "5",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ },
+ "search__topic__speech-recognition.json": {
+  "x-ratelimit-remaining": "9",
+  "x-ratelimit-reset": "1797562860",
+  "x-ratelimit-resource": "search"
+ }
+}

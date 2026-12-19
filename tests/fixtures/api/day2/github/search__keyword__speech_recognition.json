@@ -1,0 +1,119 @@
+{
+ "total_count": 4,
+ "incomplete_results": false,
+ "items": [
+  {
+   "id": 900000001,
+   "name": "ko-asr",
+   "full_name": "expandra-fixture/ko-asr",
+   "private": false,
+   "visibility": "public",
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/ko-asr",
+   "description": "Korean speech recognition toolkit",
+   "fork": false,
+   "created_at": "2026-10-20T09:00:00Z",
+   "homepage": null,
+   "stargazers_count": 1012,
+   "language": "Python",
+   "forks_count": 71,
+   "archived": false,
+   "license": {
+    "key": "apache-2.0",
+    "name": "Apache-2.0",
+    "spdx_id": "Apache-2.0"
+   },
+   "topics": [
+    "speech-recognition"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000003,
+   "name": "injected-asr",
+   "full_name": "expandra-fixture/injected-asr",
+   "private": false,
+   "visibility": "public",
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/injected-asr",
+   "description": "Speech recognition demo",
+   "fork": false,
+   "created_at": "2026-11-30T09:00:00Z",
+   "homepage": null,
+   "stargazers_count": 733,
+   "language": "Python",
+   "forks_count": 15,
+   "archived": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "speech-recognition"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000002,
+   "name": "linux-only-asr",
+   "full_name": "expandra-fixture/linux-only-asr",
+   "private": false,
+   "visibility": "public",
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/linux-only-asr",
+   "description": "Streaming speech recognition server",
+   "fork": false,
+   "created_at": "2026-10-28T09:00:00Z",
+   "homepage": null,
+   "stargazers_count": 655,
+   "language": "C++",
+   "forks_count": 38,
+   "archived": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "speech-recognition"
+   ],
+   "default_branch": "main"
+  },
+  {
+   "id": 900000006,
+   "name": "dialect-bench",
+   "full_name": "expandra-fixture/dialect-bench",
+   "private": false,
+   "visibility": "public",
+   "owner": {
+    "login": "expandra-fixture",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/expandra-fixture/dialect-bench",
+   "description": "Speech recognition benchmark for regional dialects",
+   "fork": false,
+   "created_at": "2026-12-01T09:00:00Z",
+   "homepage": null,
+   "stargazers_count": 104,
+   "language": "Python",
+   "forks_count": 5,
+   "archived": false,
+   "license": null,
+   "topics": [
+    "speech-recognition",
+    "benchmark"
+   ],
+   "default_branch": "main"
+  }
+ ]
+}

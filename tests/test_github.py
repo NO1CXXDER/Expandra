@@ -335,6 +335,11 @@ RELEASE = {
 }
 
 
+def details_of(client, names):
+    """이번 검색에 나온 저장소의 상세 조회. 공개 여부를 다시 묻지 않는다."""
+    return github.fetch_details(client, names, confirmed=names)
+
+
 def test_details_keep_readme_source_and_release():
     def handler(request):
         if request.url.path == "/repos/o/r/readme":
@@ -344,7 +349,7 @@ def test_details_keep_readme_source_and_release():
         return httpx.Response(200, json=RELEASE)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     detail = result.details["o/r"]
     assert detail.checked_at == NOW
     assert detail.document.kind == "readme"
@@ -358,7 +363,7 @@ def test_details_keep_readme_source_and_release():
 @pytest.mark.parametrize("status", [401, 403, 404])
 def test_absent_readme_and_release_is_not_a_failure(status):
     client, _ = make_client(lambda r: httpx.Response(status, json={"message": "x"}))
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     detail = result.details["o/r"]
     assert detail.document is None and detail.release is None
     assert detail.checked_at == NOW and result.error is None
@@ -374,7 +379,7 @@ def test_detail_rate_limit_keeps_the_readme_but_not_as_checked():
         limited(),
     ]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
-    result = github.fetch_details(client, ["o/one", "o/two", "o/three"])
+    result = details_of(client, ["o/one", "o/two", "o/three"])
     assert list(result.details) == ["o/one", "o/two"]
     assert result.details["o/one"].checked_at == NOW
     two = result.details["o/two"]
@@ -392,7 +397,7 @@ def test_readme_is_kept_when_the_release_lookup_fails():
         return httpx.Response(500)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, [f"o/r{i}" for i in range(5)])
+    result = details_of(client, [f"o/r{i}" for i in range(5)])
     # 연달아 3번 실패하면 멈추는 규칙은 그대로다.
     assert list(result.details) == result.failed == ["o/r0", "o/r1", "o/r2"]
     assert all(d.document and d.checked_at is None for d in result.details.values())
@@ -402,7 +407,7 @@ def test_readme_is_kept_when_the_release_lookup_fails():
 def test_nothing_is_kept_when_there_was_no_readme():
     answers = [httpx.Response(404), limited()]
     client, calls = make_client(lambda r: answers[len(calls) - 1])
-    result = github.fetch_details(client, ["o/r"])
+    result = details_of(client, ["o/r"])
     assert result.details == {} and result.resume_at is not None
 
 
@@ -413,7 +418,7 @@ def test_one_broken_repository_does_not_lose_the_others():
         return httpx.Response(404)
 
     client, _ = make_client(handler)
-    result = github.fetch_details(client, ["o/a", "o/bad", "o/c"])
+    result = details_of(client, ["o/a", "o/bad", "o/c"])
     assert list(result.details) == ["o/a", "o/c"]
     assert result.failed == ["o/bad"] and "HTTP 500" in result.error
 
@@ -427,15 +432,139 @@ def test_too_large_readme_counts_as_absent(monkeypatch):
         return httpx.Response(200, json=RELEASE)
 
     client, _ = make_client(handler)
-    detail = github.fetch_details(client, ["o/r"]).details["o/r"]
+    detail = details_of(client, ["o/r"]).details["o/r"]
     assert detail.document is None and detail.release.tag == "v1.2.0"
 
 
 def test_outage_stops_after_three_failures_in_a_row():
     client, calls = make_client(lambda r: httpx.Response(502))
-    result = github.fetch_details(client, [f"o/r{i}" for i in range(20)])
+    result = details_of(client, [f"o/r{i}" for i in range(20)])
     assert result.details == {}
     assert len(calls) == 3 * 4  # 저장소 3개 × (요청 1 + 재시도 3)
+
+
+# --- 이번 검색에 나오지 않은 저장소는 공개 여부부터 확인(기획서 §6.1, PR #9 리뷰) ---
+
+
+def repo_api(info):
+    """저장소 정보는 info, README와 릴리스는 읽기 권한이 있는 토큰처럼 200으로 답한다."""
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/readme"):
+            return httpx.Response(200, text="SECRET")
+        if path.endswith("/releases/latest"):
+            return httpx.Response(200, json=RELEASE)
+        return info(path.removeprefix("/repos/")) if callable(info) else info
+
+    return handler
+
+
+def test_unconfirmed_repository_is_checked_before_its_readme():
+    client, calls = make_client(
+        repo_api(lambda name: httpx.Response(200, json=repo(name)))
+    )
+    result = github.fetch_details(client, ["o/r"])
+    assert [c.url.path for c in calls] == [
+        "/repos/o/r",
+        "/repos/o/r/readme",
+        "/repos/o/r/releases/latest",
+    ]
+    assert calls[0].headers["accept"] == "application/vnd.github+json"
+    detail = result.details["o/r"]
+    assert (detail.checked_at, detail.document.body) == (NOW, "SECRET")
+    assert detail.release.tag == "v1.2.0"
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        httpx.Response(200, json=repo("o/r", private=True, visibility="private")),
+        httpx.Response(200, json=repo("o/r", private=True, visibility="internal")),
+        httpx.Response(200, json=repo("o/r", private=False, visibility="internal")),
+        httpx.Response(200, json=repo("o/r", private=None)),
+        httpx.Response(200, json=repo("o/r", archived=True)),
+        httpx.Response(200, json=repo("o/r", fork=True)),
+        httpx.Response(403, json={"message": "Repository access blocked"}),
+        httpx.Response(404),
+        httpx.Response(410),
+        httpx.Response(451),
+    ],
+)
+def test_repository_that_left_gets_no_detail_request(info):
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(client, ["o/r"])
+    assert [c.url.path for c in calls] == ["/repos/o/r"]
+    detail = result.details["o/r"]
+    # 다시 묻지 않게 조회는 마친 것으로 둔다. 원문과 릴리스는 없다(저장한 것을 지우지 않는다).
+    assert (detail.checked_at, detail.document, detail.release) == (NOW, None, None)
+    assert result.failed == [] and result.error is None
+
+
+@pytest.mark.parametrize(
+    ("info", "error"),
+    [
+        (httpx.Response(500), "github: HTTP 500"),
+        (httpx.Response(401), "github: HTTP 401"),
+        (httpx.Response(200, json=[repo("o/r")]), "github: unexpected response format"),
+        (httpx.Response(200, json={"id": 1}), "github: unexpected response format"),
+        (httpx.Response(200, text="<html>"), "github: invalid JSON response"),
+    ],
+)
+def test_failed_check_is_not_taken_as_public_or_as_gone(info, error):
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(client, ["o/r"])
+    assert all(c.url.path == "/repos/o/r" for c in calls)  # 재시도뿐이다
+    assert result.details == {} and result.failed == ["o/r"]
+    assert result.error == error
+
+
+def test_rate_limit_during_the_check_stops_before_any_readme():
+    client, calls = make_client(repo_api(limited()))
+    result = github.fetch_details(client, ["o/one", "o/two"])
+    assert [c.url.path for c in calls] == ["/repos/o/one"]
+    assert result.details == {} and result.failed == []
+    assert result.resume_at == "2027-01-15T08:30:00Z"
+
+
+def test_only_names_from_this_search_skip_the_check():
+    private = repo("o/gone", private=True, visibility="private")
+
+    def info(name):
+        return httpx.Response(200, json=private if name == "o/gone" else repo(name))
+
+    client, calls = make_client(repo_api(info))
+    result = github.fetch_details(
+        client, ["o/gone", "O/Seen", "o/kept"], confirmed={"o/seen"}
+    )
+    assert [c.url.path for c in calls] == [
+        "/repos/o/gone",
+        "/repos/O/Seen/readme",  # 이름의 대소문자는 가리지 않는다
+        "/repos/O/Seen/releases/latest",
+        "/repos/o/kept",
+        "/repos/o/kept/readme",
+        "/repos/o/kept/releases/latest",
+    ]
+    assert result.details["o/gone"].document is None
+    assert result.details["O/Seen"].document and result.details["o/kept"].document
+
+
+def test_fetch_repo_reads_a_public_repository():
+    client, _ = make_client(lambda r: httpx.Response(200, json=repo("o/r")))
+    found = github.fetch_repo(client, "o/r")
+    assert (found.external_id, found.metrics) == ("o/r", {"stars": 120, "forks": 7})
+
+
+def test_offline_mode_takes_a_missing_repo_file_as_gone(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "gh__o__r.md").write_text("# 표본", encoding="utf-8")
+    (tmp_path / "api" / "day1" / "github").mkdir(parents=True)
+    monkeypatch.setenv("EXPANDRA_OFFLINE", "1")
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    with github.open_client() as client:
+        assert github.fetch_details(client, ["o/r"]).details["o/r"].document is None
+        assert details_of(client, ["o/r"]).details["o/r"].document.body == "# 표본"
 
 
 # --- 공개 저장소만(기획서 §6.1, PR #5 리뷰 1번) ---
@@ -509,7 +638,7 @@ def test_offline_mode_reads_search_docs_and_release(tmp_path, monkeypatch):
     with github.open_client() as client:
         # 저장본이 없는 질의(llm)는 건너뛴다
         found = github.search(client, terms(["llm", "speech-recognition"]), 0)
-        details = github.fetch_details(client, [name]).details
+        details = details_of(client, [name]).details
     assert [i.external_id for i in found.items] == [name]
     assert details[name].document.body == "# 표본"
     assert details[name].release.tag == "v1.0.0"

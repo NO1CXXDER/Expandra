@@ -1,13 +1,15 @@
 """GitHub 수집기(A). 협업 문서 §3.1.
 
 - `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
-- `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다.
+- `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다. 이번 검색에서 공개로 확인하지
+  못한 저장소는 저장소 정보부터 조회해 지금도 수집 대상인지 본다.
 
 DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
 
 import logging
 import re
+from collections.abc import Collection
 from datetime import timedelta
 
 from expandra.collect import (
@@ -167,14 +169,37 @@ def parse_repo(repo: dict, captured_at: str) -> Candidate | None:
 # --- 상세 조회 ------------------------------------------------------------------
 
 
-def fetch_details(client: SourceClient, external_ids: list[str]) -> DetailResult:
-    """README와 최신 릴리스를 받는다. 없으면(404 · 401 · 403) None으로 남긴다."""
-    return run_details(SOURCE, external_ids, lambda name: _fetch_detail(client, name))
+def fetch_details(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    confirmed: Collection[str] = (),
+) -> DetailResult:
+    """README와 최신 릴리스를 받는다. README나 릴리스가 없으면(404 · 401 · 403) None으로 남긴다.
+
+    `confirmed`: 이번 실행의 검색에 나온 저장소. 공개이고 fork · 보관이 아님을 방금 확인했다.
+    여기에 없는 저장소(지난 실행에서 미룬 것)는 저장소 정보를 먼저 조회해, 지금도 수집 대상일
+    때만 README와 릴리스를 요청한다(기획서 §6.1). 토큰에 읽기 권한이 있으면 그 사이 비공개로
+    바뀐 저장소의 README도 200으로 오기 때문이다.
+    """
+    # GitHub는 저장소 이름의 대소문자를 가리지 않는다.
+    seen = {name.lower() for name in confirmed}
+    return run_details(
+        SOURCE,
+        external_ids,
+        lambda name: _fetch_detail(client, name, confirmed=name.lower() in seen),
+    )
 
 
-def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
+def _fetch_detail(client: SourceClient, full_name: str, *, confirmed: bool) -> Detail:
     if not _FULL_NAME.fullmatch(full_name):
         raise SourceError(f"{SOURCE}: bad repository name")
+    if not confirmed and fetch_repo(client, full_name) is None:
+        # 지워졌거나 수집 대상에서 빠졌다. README와 릴리스를 요청하지 않는다. 다시 묻지 않게
+        # 조회는 마친 것으로 적고, 저장해 둔 원문은 그대로 둔다(None은 지우라는 뜻이 아니다).
+        # README가 404인 저장소를 조회를 마친 것으로 보는 것과 같은 규칙이다(§3.1).
+        log.info("%s: 수집 대상이 아닌 저장소의 상세 조회를 건너뜁니다.", SOURCE)
+        return Detail(checked_at=now_utc())
     document = fetch_document(
         client,
         "readme",
@@ -192,6 +217,32 @@ def _fetch_detail(client: SourceClient, full_name: str) -> Detail:
         # README는 이미 받았으므로 남긴다. 릴리스를 못 봤으니 조회 시각은 비워 둔다(§3.1).
         raise DetailInterrupted(Detail(None, document=document), exc) from None
     return Detail(document=document, release=release, checked_at=now_utc())
+
+
+def fetch_repo(client: SourceClient, full_name: str) -> Candidate | None:
+    """저장소 정보를 조회한다. 지금은 수집 대상이 아니면 None.
+
+    None인 경우: 지워졌거나 접근이 막혔다(404 · 403 · 410 · 451), 비공개로 바뀌었다, fork나
+    보관 저장소가 됐다, 공개 여부를 알 수 없다. 토큰에 권한이 없으면 GitHub는 지워진 저장소와
+    비공개 저장소를 구분해 주지 않는다.
+    확인하지 못했으면(한도, 5xx, 읽을 수 없는 응답) 오류를 던진다. None으로 넘기지 않는다.
+    """
+    # 이름을 바꾸거나 옮긴 저장소는 301이 오고, 클라이언트가 같은 호스트 안에서 따라간다.
+    response = client.get(
+        f"{API}/repos/{full_name}",
+        headers=_JSON,
+        fixture=fixture_name("repo", full_name, ext="json"),
+        bucket="core",
+    )
+    if response.status == 401:  # 저장소가 아니라 토큰의 문제다
+        raise SourceError(f"{SOURCE}: HTTP 401")
+    if not present(response):
+        return None
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
+        raise SourceError(f"{SOURCE}: unexpected response format")
+    # 토큰에 권한이 있으면 비공개 저장소도 200으로 온다. parse_repo()가 is_public()을 확인한다.
+    return parse_repo(data, now_utc())
 
 
 def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None:

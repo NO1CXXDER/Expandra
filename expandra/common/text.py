@@ -20,6 +20,19 @@ _KEEP = {"\n", "\t"}
 _DROP_CATEGORIES = {"Cc", "Cf", "Cs"}
 
 
+def strip_control(text: str) -> str:
+    """ANSI 이스케이프, 제어 문자(줄바꿈 · 탭 제외), 서식 문자(Cf)를 지운다.
+
+    `refine/clean.py`가 저장할 제목과 설명에 쓴다. 마크업은 건드리지 않는다.
+    """
+    text = _ANSI.sub("", text)
+    return "".join(
+        ch
+        for ch in text
+        if ch in _KEEP or unicodedata.category(ch) not in _DROP_CATEGORIES
+    )
+
+
 def for_terminal(text: str) -> str:
     """외부 텍스트를 터미널에 안전하게 보이도록 정리한다.
 
@@ -28,10 +41,4 @@ def for_terminal(text: str) -> str:
     """
     if not isinstance(text, str):
         text = "" if text is None else str(text)
-    text = _ANSI.sub("", text)
-    text = "".join(
-        ch
-        for ch in text
-        if ch in _KEEP or unicodedata.category(ch) not in _DROP_CATEGORIES
-    )
-    return escape(text)
+    return escape(strip_control(text))

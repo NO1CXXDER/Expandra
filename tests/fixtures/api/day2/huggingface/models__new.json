@@ -1,0 +1,312 @@
+[
+ {
+  "_id": "000000000000000000000006",
+  "id": "expandra-fixture/ko-asr-model-small",
+  "likes": 6,
+  "downloads": 40,
+  "downloadsAllTime": 40,
+  "gated": false,
+  "createdAt": "2026-12-17T20:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "automatic-speech-recognition",
+   "ko",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "ko"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 61000000
+   },
+   "total": 61000000
+  }
+ },
+ {
+  "_id": "00000000000000000000000c",
+  "id": "expandra-fixture/untitled-finetune-12",
+  "likes": 0,
+  "downloads": 3,
+  "downloadsAllTime": 3,
+  "gated": false,
+  "createdAt": "2026-12-16T21:00:00.000Z",
+  "tags": []
+ },
+ {
+  "_id": "000000000000000000000005",
+  "id": "expandra-fixture/tiny-asr-multi",
+  "likes": 36,
+  "downloads": 1180,
+  "downloadsAllTime": 1840,
+  "gated": false,
+  "createdAt": "2026-11-26T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "automatic-speech-recognition",
+   "en",
+   "ko",
+   "ja",
+   "license:mit"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "mit",
+   "language": [
+    "en",
+    "ko",
+    "ja"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 39000000
+   },
+   "total": 39000000
+  }
+ },
+ {
+  "_id": "000000000000000000000004",
+  "id": "expandra-fixture/streaming-asr-ja",
+  "likes": 47,
+  "downloads": 1750,
+  "downloadsAllTime": 2700,
+  "gated": false,
+  "createdAt": "2026-11-19T02:00:00.000Z",
+  "tags": [
+   "automatic-speech-recognition",
+   "ja",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "ja"
+   ]
+  }
+ },
+ {
+  "_id": "00000000000000000000000b",
+  "id": "expandra-fixture/code-sprout-3b",
+  "likes": 189,
+  "downloads": 8800,
+  "downloadsAllTime": 11500,
+  "gated": false,
+  "createdAt": "2026-11-16T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "code",
+   "license:mit"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "mit",
+   "language": [
+    "code"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 3200000000
+   },
+   "total": 3200000000
+  }
+ },
+ {
+  "_id": "000000000000000000000003",
+  "id": "expandra-fixture/dialect-asr-ko",
+  "likes": 95,
+  "downloads": 2500,
+  "downloadsAllTime": 4200,
+  "gated": "auto",
+  "createdAt": "2026-11-12T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "automatic-speech-recognition",
+   "ko",
+   "license:cc-by-nc-4.0"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "cc-by-nc-4.0",
+   "language": [
+    "ko"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 310000000
+   },
+   "total": 310000000
+  }
+ },
+ {
+  "_id": "000000000000000000000002",
+  "id": "expandra-fixture/meeting-asr-en",
+  "likes": 124,
+  "downloads": 9400,
+  "downloadsAllTime": 16600,
+  "gated": false,
+  "createdAt": "2026-11-05T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "automatic-speech-recognition",
+   "en",
+   "license:mit"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "mit",
+   "language": [
+    "en"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 151000000
+   },
+   "total": 151000000
+  }
+ },
+ {
+  "_id": "00000000000000000000000a",
+  "id": "expandra-fixture/pebble-4b-chat-gguf",
+  "likes": 211,
+  "downloads": 15900,
+  "downloadsAllTime": 23900,
+  "gated": false,
+  "createdAt": "2026-11-02T02:00:00.000Z",
+  "tags": [
+   "text-generation",
+   "en",
+   "license:other"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "other",
+   "language": [
+    "en"
+   ]
+  }
+ },
+ {
+  "_id": "000000000000000000000009",
+  "id": "expandra-fixture/pebble-4b-chat",
+  "likes": 655,
+  "downloads": 28900,
+  "downloadsAllTime": 42100,
+  "gated": "manual",
+  "createdAt": "2026-11-01T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "license:other"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "other",
+   "language": [
+    "en"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 4000000000
+   },
+   "total": 4000000000
+  }
+ },
+ {
+  "_id": "000000000000000000000001",
+  "id": "expandra-fixture/ko-asr-model",
+  "likes": 342,
+  "downloads": 19900,
+  "downloadsAllTime": 43900,
+  "gated": false,
+  "createdAt": "2026-10-21T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "automatic-speech-recognition",
+   "ko",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "automatic-speech-recognition",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "ko"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 244000000
+   },
+   "total": 244000000
+  }
+ },
+ {
+  "_id": "000000000000000000000008",
+  "id": "expandra-fixture/orchard-1b",
+  "likes": 428,
+  "downloads": 31400,
+  "downloadsAllTime": 71900,
+  "gated": false,
+  "createdAt": "2026-10-03T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "en"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 1100000000
+   },
+   "total": 1100000000
+  }
+ },
+ {
+  "_id": "000000000000000000000007",
+  "id": "expandra-fixture/orchard-7b-instruct",
+  "likes": 1497,
+  "downloads": 90500,
+  "downloadsAllTime": 209800,
+  "gated": false,
+  "createdAt": "2026-10-02T02:00:00.000Z",
+  "tags": [
+   "safetensors",
+   "text-generation",
+   "en",
+   "ko",
+   "license:apache-2.0"
+  ],
+  "pipeline_tag": "text-generation",
+  "cardData": {
+   "license": "apache-2.0",
+   "language": [
+    "en",
+    "ko"
+   ]
+  },
+  "safetensors": {
+   "parameters": {
+    "F16": 7300000000
+   },
+   "total": 7300000000
+  }
+ }
+]
