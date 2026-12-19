@@ -1,0 +1,28 @@
+{
+ "_id": "000000000000000000000003",
+ "id": "expandra-fixture/dialect-asr-ko",
+ "likes": 88,
+ "downloads": 2300,
+ "downloadsAllTime": 3900,
+ "gated": "auto",
+ "createdAt": "2026-11-12T02:00:00.000Z",
+ "tags": [
+  "safetensors",
+  "automatic-speech-recognition",
+  "ko",
+  "license:cc-by-nc-4.0"
+ ],
+ "pipeline_tag": "automatic-speech-recognition",
+ "cardData": {
+  "license": "cc-by-nc-4.0",
+  "language": [
+   "ko"
+  ]
+ },
+ "safetensors": {
+  "parameters": {
+   "F16": 310000000
+  },
+  "total": 310000000
+ }
+}
