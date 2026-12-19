@@ -224,15 +224,22 @@ def test_rate_limit_keeps_what_was_received():
 
 
 @pytest.mark.parametrize("body", ['{"error": "x"}', "null", "<html>"])
-def test_unexpected_body_raises(body):
+def test_unexpected_body_is_an_error(body):
     client, _ = make_client(lambda r: httpx.Response(200, text=body))
-    with pytest.raises(SourceError):
-        hf.search(client, terms(), 0)
+    result = hf.search(client, terms(), 0)
+    assert result.items == [] and result.succeeded == 0 and result.error
 
 
-def test_source_failure_raises():
+def test_source_failure_is_an_error_and_moves_on():
     client, _ = make_client(lambda r: httpx.Response(500))
-    with pytest.raises(SourceError, match="500"):
+    result = hf.search(client, terms(), 0)
+    assert (result.items, result.succeeded, result.next_offset) == ([], 0, 1)
+    assert result.error == "huggingface: HTTP 500"
+
+
+def test_bad_credentials_still_raise():
+    client, _ = make_client(lambda r: httpx.Response(401))
+    with pytest.raises(SourceError, match="401"):
         hf.search(client, terms(), 0)
 
 
@@ -311,3 +318,65 @@ def test_offline_mode(tmp_path, monkeypatch):
     assert [i.external_id for i in found.items] == [name, "o/other"]
     assert details[name].document.body == "# 카드"
     assert details["o/other"].document.body == "# 저장본"
+
+
+# --- 지표 갱신(§3.1 "지표 기록과 갱신") ------------------------------------------------
+
+
+def test_refresh_reads_one_model():
+    client, calls = make_client(
+        lambda r: httpx.Response(200, json=model(downloads=1200, likes=50))
+    )
+    result = hf.refresh(client, ["Owner/Model-7B"])
+    got = result.refreshed["Owner/Model-7B"]
+    assert got.item.metrics == {
+        "downloads_30d": 1200,
+        "downloads_total": 50000,
+        "likes": 50,
+    }
+    assert got.item.captured_at == NOW and got.detail is None and not got.gone
+    assert [c.url.path for c in calls] == ["/api/models/Owner/Model-7B"]
+    assert set(calls[0].url.params.get_list("expand[]")) == EXPAND
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_refresh_of_a_removed_or_private_model(status):
+    client, _ = make_client(lambda r: httpx.Response(status))
+    result = hf.refresh(client, ["o/m"])
+    assert result.refreshed["o/m"].gone
+    assert result.failed == [] and result.error is None
+
+
+def test_refresh_limit_keeps_what_was_received():
+    answers = [
+        httpx.Response(200, json=model("o/a")),
+        httpx.Response(429, headers={"retry-after": "1800"}),
+    ]
+    client, calls = make_client(lambda r: answers[len(calls) - 1])
+    result = hf.refresh(client, ["o/a", "o/b", "o/c"])
+    assert list(result.refreshed) == ["o/a"]
+    assert result.resume_at == "2027-01-15T08:30:00Z" and len(calls) == 2
+
+
+def test_refresh_follows_a_renamed_model():
+    def handler(request):
+        if request.url.path == "/api/models/o/old":
+            return httpx.Response(307, headers={"location": "/api/models/o/new"})
+        return httpx.Response(200, json=model("o/new"))
+
+    client, _ = make_client(handler)
+    got = hf.refresh(client, ["o/old"]).refreshed["o/old"]
+    assert got.item.external_id == "o/new"
+
+
+@pytest.mark.parametrize("body", ["[]", "{}", "null", "<html>"])
+def test_refresh_unexpected_body_is_a_failure(body):
+    client, _ = make_client(lambda r: httpx.Response(200, text=body))
+    result = hf.refresh(client, ["o/m"])
+    assert result.refreshed == {} and result.failed == ["o/m"]
+
+
+def test_refresh_never_sends_a_bad_id():
+    client, calls = make_client(lambda r: httpx.Response(200, json=model()))
+    assert hf.refresh(client, ["../x"]).failed == ["../x"]
+    assert calls == []

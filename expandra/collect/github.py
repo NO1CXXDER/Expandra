@@ -3,6 +3,7 @@
 - `search()`: 검색 용어마다 질의 하나를 만들어 최근 90일 안에 생긴 저장소를 Stars 순으로 찾는다.
 - `fetch_details()`: 저장소의 README 원문과 최신 릴리스를 받는다. 이번 검색에서 공개로 확인하지
   못한 저장소는 저장소 정보부터 조회해 지금도 수집 대상인지 본다.
+- `refresh()`: 이미 저장한 저장소의 지표와 최신 릴리스를 다시 조회한다.
 
 DB에 쓰지 않는다. 부르는 순서와 결과 형식은 `expandra/collect/__init__.py`에 있다.
 """
@@ -18,6 +19,8 @@ from expandra.collect import (
     DetailInterrupted,
     DetailResult,
     Query,
+    Refresh,
+    RefreshResult,
     Release,
     SearchResult,
     fetch_document,
@@ -25,6 +28,7 @@ from expandra.collect import (
     parse_items,
     present,
     run_details,
+    run_refresh,
     run_search,
     text_list,
     text_value,
@@ -262,3 +266,45 @@ def fetch_latest_release(client: SourceClient, full_name: str) -> Release | None
     if url and not url.startswith("https://github.com/"):
         url = None
     return Release(tag=tag, published_at=time_value(data.get("published_at")), url=url)
+
+
+# --- 지표 갱신 ------------------------------------------------------------------
+
+
+def refresh(
+    client: SourceClient,
+    external_ids: list[str],
+    *,
+    release_only: Collection[str] = (),
+) -> RefreshResult:
+    """저장된 저장소의 지표와 최신 릴리스를 다시 조회한다(§3.1 "지표 기록과 갱신").
+
+    `release_only`: 이번 실행의 검색에서 이미 본 저장소. 지표와 공개 여부를 방금 확인했으므로
+    릴리스만 조회한다.
+    """
+    return run_refresh(
+        SOURCE,
+        external_ids,
+        lambda name: _refresh_one(client, name, release_only=name in release_only),
+    )
+
+
+def _refresh_one(
+    client: SourceClient, full_name: str, *, release_only: bool
+) -> Refresh:
+    if not _FULL_NAME.fullmatch(full_name):
+        raise SourceError(f"{SOURCE}: bad repository name")
+    if release_only:
+        release = fetch_latest_release(client, full_name)
+        return Refresh(detail=Detail(now_utc(), release=release))
+    # 이름을 바꾸거나 옮긴 저장소는 응답의 full_name이 새 이름이다.
+    item = fetch_repo(client, full_name)
+    if item is None:
+        return (
+            Refresh()
+        )  # 지워졌거나 수집 대상에서 빠졌다. 릴리스를 포함해 더 읽지 않는다
+    try:
+        release = fetch_latest_release(client, item.external_id)
+    except SourceError as exc:  # 한도 초과(RateLimited) 포함. 받은 지표는 남긴다
+        raise DetailInterrupted(Refresh(item), exc) from None
+    return Refresh(item, Detail(now_utc(), release=release))

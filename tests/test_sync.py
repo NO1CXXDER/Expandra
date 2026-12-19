@@ -194,6 +194,9 @@ def test_sync_saves_every_source_and_its_state(conn):
 def test_second_sync_continues_the_queries_and_skips_known_details(
     conn, online, monkeypatch
 ):
+    monkeypatch.setattr(
+        "expandra.monitor.refresh.filter_relevant", lambda conn, ids: ids
+    )
     paths = online("github", github_api("o/a"))
     run_sync(conn)
     first = state(conn, "github")[2]
@@ -202,7 +205,8 @@ def test_second_sync_continues_the_queries_and_skips_known_details(
     at(monkeypatch, "2026-12-17T05:00:00Z")
     run_sync(conn)
     assert state(conn, "github")[2] != first
-    assert set(paths) == {"/search/repositories"}
+    # 원문은 다시 받지 않는다. 릴리스는 지표 갱신이 다시 확인한다.
+    assert set(paths) == {"/search/repositories", "/repos/o/a/releases/latest"}
 
 
 def test_no_transaction_is_open_during_requests(conn, online):
@@ -384,11 +388,13 @@ def test_pending_repository_that_left_is_not_read(conn, online, monkeypatch, inf
     assert stored(conn) == [("o/a", "# o/a", None), ("o/b", "# o/b", "v1.0.0")]
     assert (report.status, by_source(report)["github"].error) == ("ok", None)
 
-    # 조회를 마친 것으로 적었으므로 다음 실행에서 다시 묻지 않는다.
+    # 조회를 마친 것으로 적었으므로 다음 실행의 상세 조회는 다시 묻지 않는다. 지표 갱신이
+    # 저장소 정보를 볼 수는 있지만(§3.1), README와 릴리스는 끝내 요청하지 않는다.
     at(monkeypatch, "2026-12-17T05:00:00Z")
     paths = online("github", secret_api("o/b", info=info))
     run_sync(conn)
-    assert [p for p in paths if p.startswith("/repos/o/a")] == []
+    assert detail_calls(paths) == []
+    assert stored(conn) == [("o/a", "# o/a", None), ("o/b", "# o/b", "v1.0.0")]
 
 
 def test_private_readme_is_not_stored_after_a_rate_limited_run(
@@ -418,7 +424,8 @@ def test_pending_repository_still_public_is_read_after_the_check(
     at(monkeypatch, LATER)
     paths = online("github", github_api("o/b"))
     report = run_sync(conn)
-    assert [p for p in paths if p.startswith("/repos/o/a")] == [
+    # 확인이 먼저다. 그 뒤의 요청은 지표 갱신의 것이다(§3.1).
+    assert [p for p in paths if p.startswith("/repos/o/a")][:3] == [
         "/repos/o/a",
         "/repos/o/a/readme",
         "/repos/o/a/releases/latest",
@@ -597,6 +604,11 @@ def test_failed_source_writes_nothing_and_others_continue(
 ):
     run_sync(conn)
     before = (state(conn, source), count(conn, source))
+    if source in ("github", "huggingface"):
+        # 검색 질의의 위치만 실패한 질의 하나를 지나간다. 다음 실행이 또 막히지 않게 한다.
+        (last, resume_at, offset), saved = before
+        total = len(COLLECTORS[source].build_queries(watch.search_terms(conn)))
+        before = ((last, resume_at, (offset + 1) % total), saved)
     points = conn.execute(
         "SELECT count(*) FROM metric_snapshot JOIN item ON item.id = item_id "
         "WHERE source = ?",
@@ -631,7 +643,13 @@ def test_every_source_failed(conn, online):
         online(source, lambda r: httpx.Response(503))
     assert run_sync(conn).status == "failed"
     assert run_row(conn)["status"] == "failed"
-    assert conn.execute("SELECT count(*) FROM source_state").fetchone()[0] == 0
+    # 실패한 첫 질의의 다음 위치만 남는다. 질의를 돌려 쓰지 않는 출처는 행도 없다.
+    assert {source: state(conn, source) for source in SOURCES} == {
+        "github": (None, None, 1),
+        "huggingface": (None, None, 1),
+        "arxiv": None,
+        "hackernews": None,
+    }
 
 
 def test_rejected_queries_move_on_without_counting_as_success(conn, online):

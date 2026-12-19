@@ -5,6 +5,7 @@ import re
 
 import make_api_fixtures as fixtures
 import pytest
+import seed
 
 from expandra.collect import github, huggingface
 from expandra.collect.http import RATE_HEADERS
@@ -74,8 +75,15 @@ def test_only_rate_limit_headers_and_invented_owners():
             for name, headers in json.loads(text).items():
                 assert f"{path.removesuffix('headers.json')}{name}" in fixtures.build()
                 assert set(headers) <= set(RATE_HEADERS)
-        owners = re.findall(r"github\.com/([^/\"]+)|\"id\": \"([^/\"]+)/", text)
-        assert {a or b for a, b in owners} <= {"expandra-fixture"}
+        owners = re.findall(
+            r"(?:github\.com|huggingface\.co)/([^/\"]+)"  # 주소
+            r"|\"(?:id|full_name)\": \"([^/\"]+)/"  # 모델과 저장소
+            r"|\"(?:by|login)\": \"([^\"]+)\"",  # HN 작성자, 저장소 소유자
+            text,
+        )
+        assert {name for found in owners for name in found if name} <= {
+            "expandra-fixture"
+        }, path
 
 
 # --- §4.8의 가짜 항목 ---
@@ -179,6 +187,8 @@ def test_two_days_into_the_database(offline):
 def test_four_sources_day1_then_day2(offline):
     """`run_cycle()`로 네 출처를 이틀 수집한다. 비공개 저장소는 어디에도 남지 않는다."""
     conn = connect()
+    with conn:
+        seed._profile(conn, "mac")
     seen = {}
     for set_name in ("day1", "day2"):
         offline(set_name)
