@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 TERM_KEYS = ("github_topics", "hf_tasks", "keywords")
 
 
-def _strings(raw: str) -> list[str]:
+def profile_strings(raw: str) -> list[str]:
     values = json.loads(raw)
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise ValueError("문자열 배열이 필요합니다.")
@@ -27,7 +27,7 @@ def _interests(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
         ).fetchone()
         if row is None:
             return [], []
-        return _strings(row[0]), _strings(row[1])
+        return profile_strings(row[0]), profile_strings(row[1])
     except Exception:
         # §4.1 공유 함수. DB 경로나 원본 키워드가 예외 메시지에 포함될 수 있다.
         log.warning("관심사를 읽지 못해 기본 검색어만 사용합니다.")

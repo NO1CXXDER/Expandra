@@ -1,6 +1,8 @@
 """수집한 자료의 분야 판정. 검색 질의 확장과 별개로 원문에서 근거를 찾는다."""
 
+import json
 import re
+import sqlite3
 from collections.abc import Iterable
 from functools import lru_cache
 
@@ -86,3 +88,28 @@ def match_fields(
     if source == "arxiv":
         result.update(_unique_fields(fields, "arxiv_categories", labels))
     return result
+
+
+def classify_item(
+    catalog: dict, item: sqlite3.Row
+) -> tuple[frozenset[str], tuple[str, ...]]:
+    """성장 비교와 개인화에서 같은 방식으로 저장된 항목의 분야와 태그를 읽는다."""
+    try:
+        raw = json.loads(item["tags"])
+    except ValueError:
+        raw = []
+    tags = tuple(t for t in raw if isinstance(t, str)) if isinstance(raw, list) else ()
+    try:
+        extra = json.loads(item["extra"])
+    except ValueError:
+        extra = {}
+    pipeline = extra.get("pipeline_tag") if isinstance(extra, dict) else None
+    fields = match_fields(
+        catalog,
+        item["source"],
+        title=item["title"],
+        tags=tags,
+        pipeline_tag=pipeline if isinstance(pipeline, str) else None,
+        summary=item["summary"],
+    )
+    return frozenset(fields), tags
