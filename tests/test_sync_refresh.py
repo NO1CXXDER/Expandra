@@ -41,6 +41,17 @@ def day(monkeypatch, when):
     monkeypatch.setenv("EXPANDRA_FIXTURE_SET", "day1" if when == DAY1 else "day2")
 
 
+@pytest.fixture(autouse=True)
+def assumed_relevant(monkeypatch):
+    """수집기의 단위 시험에서는 주어진 가상 기술을 모두 관심 대상으로 가정한다."""
+    monkeypatch.setattr(
+        "expandra.monitor.alerts.filter_relevant", lambda conn, ids: ids
+    )
+    monkeypatch.setattr(
+        "expandra.monitor.refresh.filter_relevant", lambda conn, ids: ids
+    )
+
+
 @pytest.fixture
 def conn(monkeypatch):
     """첫날 수집을 마친 DB. 시각은 둘째 날이다."""

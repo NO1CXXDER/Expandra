@@ -1,7 +1,6 @@
 """알림(협업 문서 §3.1 "알림", §4.2 `alert`).
 
-`filter_relevant()`는 아직 받은 목록을 그대로 돌려주는 빈 구현이라, 거르는 동작은 함수를 바꿔서
-본다.
+알림 저장과 표시를 검증할 때는 대상 판정을 따로 지정한다.
 """
 
 import io
@@ -20,6 +19,14 @@ from expandra.store.db import connect
 
 NOW = "2026-12-18T03:00:00Z"
 BEFORE = "2026-12-17T03:00:00Z"
+
+
+@pytest.fixture(autouse=True)
+def assumed_relevant(monkeypatch):
+    """수집기의 단위 시험에서는 주어진 가상 기술을 모두 관심 대상으로 가정한다."""
+    monkeypatch.setattr(
+        "expandra.monitor.alerts.filter_relevant", lambda conn, ids: ids
+    )
 
 
 @pytest.fixture(autouse=True)

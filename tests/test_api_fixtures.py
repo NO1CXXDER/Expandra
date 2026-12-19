@@ -5,6 +5,7 @@ import re
 
 import make_api_fixtures as fixtures
 import pytest
+import seed
 
 from expandra.collect import github, huggingface
 from expandra.collect.http import RATE_HEADERS
@@ -186,6 +187,8 @@ def test_two_days_into_the_database(offline):
 def test_four_sources_day1_then_day2(offline):
     """`run_cycle()`로 네 출처를 이틀 수집한다. 비공개 저장소는 어디에도 남지 않는다."""
     conn = connect()
+    with conn:
+        seed._profile(conn, "mac")
     seen = {}
     for set_name in ("day1", "day2"):
         offline(set_name)

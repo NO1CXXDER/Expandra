@@ -36,6 +36,17 @@ def day(monkeypatch, when):
 
 
 @pytest.fixture(autouse=True)
+def assumed_relevant(monkeypatch):
+    """수집기의 단위 시험에서는 주어진 가상 기술을 모두 관심 대상으로 가정한다."""
+    monkeypatch.setattr(
+        "expandra.monitor.alerts.filter_relevant", lambda conn, ids: ids
+    )
+    monkeypatch.setattr(
+        "expandra.monitor.refresh.filter_relevant", lambda conn, ids: ids
+    )
+
+
+@pytest.fixture(autouse=True)
 def first_day(monkeypatch):
     day(monkeypatch, DAY1)
 
