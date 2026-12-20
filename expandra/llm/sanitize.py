@@ -91,6 +91,18 @@ def _without_address(match):
     return "" if _ADDRESS.search(_screening_text(word)) else word
 
 
+def split_card_header(body):
+    """모델 카드 맨 앞의 닫힌 YAML 블록만 분리한다. YAML 값은 해석하지 않는다."""
+    start = re.match(r"\A[\ufeff \t\r\n]*---[ \t]*\r?\n", body)
+    if start:
+        end = re.compile(r"^(?:---|\.\.\.)[ \t]*\r?$", re.M).search(
+            body, start.end(), MAX_DOCUMENT
+        )
+        if end and re.search(r"(?m)^[\w.-]+:", body[start.end() : end.start()]):
+            return body[: end.end()], body[end.end() : MAX_DOCUMENT]
+    return "", body
+
+
 def sentences(documents):
     """코드, 링크 주소, 이미지, 주석을 제외하고 줄·문장 단위로 번호를 매긴다."""
     result = []
