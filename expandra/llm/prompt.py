@@ -3,6 +3,21 @@
 import re
 
 NUMBERED = re.compile(r"^\[([1-9][0-9]{0,2})\] (.+)$", re.M)
+SELF_PRETRAINING = re.compile(
+    r"(?<!not )\bpre[- ]?trained on (?P<data>(?:(?!\b(?:not|never|without)\b)[^,.;\n]){1,140}) "
+    r"(?:in (?:a )?self[- ]supervised (?:fashion|manner|way)|"
+    r"using self[- ]supervised learning)\b",
+    re.I,
+)
+LARGE_ENGLISH_CORPUS = re.compile(
+    r"\b(?:large (?:corpus of English (?:data|texts?)|English corpus)|"
+    r"large[- ]scale English (?:data|corpus|texts?))\b",
+    re.I,
+)
+MASKED_WORDS = re.compile(
+    r"\bmasks? \d+(?:\.\d+)?\s*% of (?:the )?words\b[^.;\n]{0,120}\bpredict (?:the )?masked words\b",
+    re.I,
+)
 TASK_LIST = re.compile(
     r"\bneural network models? for [^.;]{0,130}\b(?:named entity recognition|text classification)\b"
     r"[^.;]{0,90}[,;] (?:and )?multi[- ]task learning with pre[- ]?trained transformers?\b",

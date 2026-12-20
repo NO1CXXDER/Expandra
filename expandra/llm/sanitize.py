@@ -149,6 +149,7 @@ _REQUIRES_MENTION = tuple(
         r"\benglish\b|영어",
         r"\b(?:retriev(?:al|ers?|es?|ed|ing)|search(?:es|ed|ing)?)\b|검색",
         r"\bknowledge\b|지식",
+        r"\bbidirectional representations?\b|양방향\s*표현",
         r"\bdiffusion pipelines?\b|확산\s*파이프라인",
         r"\bnoise schedulers?\b|노이즈\s*스케줄러",
         r"\bpre[- ]?process\w*\b|전처리",
@@ -472,9 +473,57 @@ def _lost_scope(text, cited):
     return False
 
 
+_WORD_PERCENT_KO = re.compile(
+    r"단어(?:들)?\s*(?:의|중(?:에서)?)?\s*(?:약\s*)?\d+(?:\.\d+)?\s*%"
+    r"|\d+(?:\.\d+)?\s*%\s*의\s*(?:입력\s*)?단어"
+)
+_SELF_SUPERVISED_KO = re.compile(r"자[기가]\s*(?:지도|감독)")
+_LARGE_ENGLISH_KO = re.compile(
+    r"(?:대규모|대량|방대한)\s*(?:의\s*)?영어\s*(?:말뭉치|데이터|코퍼스|텍스트)"
+    r"|영어\s*대규모\s*(?:말뭉치|데이터|코퍼스|텍스트)"
+)
+
+
+def _lost_pretraining(text, cited):
+    """자기지도 학습의 방식과 사전 학습 데이터 조건을 구분한다."""
+    if not re.search(r"학습|훈련|지도|감독", text):
+        return False
+    self_supervised = _SELF_SUPERVISED_KO.search(text)
+    if self_supervised and not any(
+        re.search(r"\bself[- ]supervis(?:ed|ion)\b", line, re.I)
+        or _SELF_SUPERVISED_KO.search(line)
+        for line in cited
+    ):
+        return True
+    for line in cited:
+        training = prompt.SELF_PRETRAINING.search(line)
+        if not training:
+            continue
+        if (
+            not self_supervised
+            or not re.search(r"사전\s*(?:학습|훈련)", text)
+            or re.search(r"자율|비지도|무감독|(?:학습|훈련)(?:하|되)지\s*않", text)
+        ):
+            return True
+        if prompt.LARGE_ENGLISH_CORPUS.search(
+            training["data"]
+        ) and not _LARGE_ENGLISH_KO.search(text):
+            return True
+    return False
+
+
 def _bad_korean_translation(text, cited):
     """인용한 구성 요소의 한정과 제외가 한국어에서 뒤집히지 않는지 확인한다."""
     if "콜로네이션" in text or text.startswith("기술명은") or _lost_scope(text, cited):
+        return True
+    if _lost_pretraining(text, cited):
+        return True
+    # ‘문장의 15%’와 ‘문장 안의 단어 중 15%’는 가리는 단위가 다르다.
+    if (
+        "%" in text
+        and any(prompt.MASKED_WORDS.search(line) for line in cited)
+        and not _WORD_PERCENT_KO.search(text)
+    ):
         return True
     if re.search(r"유럽(?:식)?\s*\)?\s*거리|L2\s*[(\[]?\s*유럽", text, re.I) and any(
         re.search(r"\bEuclidean\b", line, re.I) for line in cited

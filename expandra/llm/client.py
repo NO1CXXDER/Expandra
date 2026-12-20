@@ -191,7 +191,7 @@ _KO_GLOSSARY = (
     (r"\btransformers?\b", "Transformer = 트랜스포머"),
     (r"\bimage patches\b", "image patches = 이미지 패치"),
     (r"\bpre[- ]?trained\b", "pretrained = 사전 학습된"),
-    (r"\bself-supervised\b", "self-supervised = 자기 지도"),
+    (r"\bself[- ]supervised\b", "self-supervised = 자기지도 방식"),
     (
         r"\bretrieval-augmented generation\b",
         "retrieval-augmented generation = 검색 증강 생성",
@@ -290,6 +290,32 @@ def _usage_hint(numbered):
     return hint
 
 
+def _pretraining_hint(numbered):
+    """선택된 모델 정의에 명시된 학습 방식과 말뭉치 조건만 안내한다."""
+    definition = _DEFINITION.search(numbered)
+    if not definition or definition["usage"] or _CONTRIBUTION.search(numbered):
+        return ""
+    lines = prompt.NUMBERED.findall(numbered)
+    line = next((s for n, s in lines if n == definition[1]), "")
+    training = prompt.SELF_PRETRAINING.search(line)
+    if not training:
+        return ""
+    hint = (
+        f"\n원문 끝. purpose는 [{definition[1]}]만 인용해 모델 이름, 학습 데이터, 학습 방식, 모델 종류"
+        " 순서로 한 번씩 쓰세요. ‘자기지도 방식으로 사전 학습한’ 다음에 모델 종류를 쓰고 문장을 끝내세요."
+    )
+    if prompt.LARGE_ENGLISH_CORPUS.search(training["data"]):
+        hint += " 모델 이름 바로 뒤에 학습 데이터 ‘대규모 영어 말뭉치’를 쓰세요."
+    for number, body in lines:
+        if prompt.MASKED_WORDS.search(body):
+            hint += (
+                f" features는 [{number}]만 인용해 한 문장으로 쓰세요."
+                " 입력 단어 중 가리는 비율과 예측 대상만 설명하세요. 효과는 생략하세요."
+            )
+            break
+    return hint
+
+
 PARTIAL_COMPRESSION = re.compile(
     r"\bsome (?:of (?:the|these) )?(?:methods|algorithms|indexes|indices)\b"
     r"[^.!?]{0,240}\bcompressed representations?\b",
@@ -369,6 +395,8 @@ def request(client, lang, numbered):
     elif not hint:
         if usage := _usage_hint(numbered):
             content += usage
+        elif pretraining := _pretraining_hint(numbered):
+            content += pretraining
         elif exclusive := prompt.exclusive_hint(
             numbered, _CONTRIBUTION.search(numbered)
         ):

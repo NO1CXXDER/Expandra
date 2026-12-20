@@ -270,6 +270,14 @@ def test_usage_hint_uses_only_the_selected_purpose_and_explicit_training():
             ["Cite [2] alone", "Cite [6]"],
             2,
         ),
+        (
+            "ko",
+            "[2] Atlas is a transformer model pretrained on a large corpus of English data "
+            "in a self-supervised fashion.\n"
+            "[4] It randomly masks 20% of the words and must predict the masked words.",
+            ["대규모 영어 말뭉치", "입력 단어"],
+            2,
+        ),
         ("en", "[2] Update your library.\n[4] A repo for other tasks.", [], 2),
         (
             "en",
@@ -310,6 +318,18 @@ def test_feature_hints_stay_outside_untrusted_text(
         assert f"[{n}]" in hint and term in hint
     schema = payload["response_format"]["json_schema"]["schema"]
     assert schema["properties"]["features"]["maxItems"] == max_features
+
+
+def test_pretraining_hint_only_uses_the_selected_definition():
+    line = "[6] Atlas is a transformer model pretrained on PrivateData [88] using self-supervised learning."
+    hint = client._pretraining_hint(line)
+    assert "[6]" in hint and "자기지도 방식으로 사전 학습" in hint
+    assert all(
+        term not in hint for term in ("영어", "PrivateData", "[88]", "입력 단어")
+    )
+    assert not client._pretraining_hint(line.replace("pretrained", "not pretrained"))
+    assert not client._pretraining_hint(line.replace(" using", ".\n[7] using"))
+    assert not client._pretraining_hint("[1] We propose a new model.\n" + line)
 
 
 def test_korean_usage_rejects_copied_english_in_each_claim():

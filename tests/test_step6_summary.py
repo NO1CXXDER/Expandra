@@ -506,3 +506,26 @@ def test_repeated_training_tasks_only_hidden_in_display(db, monkeypatch):
     summary._generate.assert_called_once()
     assert not summary._repeats_purpose(purpose, {**repeated, "evidence": [3]}, "en")
     assert not summary._repeats_purpose(purpose, {**repeated, "text": "tuning"}, "en")
+
+
+def test_cached_autonomous_learning_mistranslation_uses_excerpt(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = (
+        "BERT is a transformers model pretrained on a large corpus of English data "
+        "in a self-supervised fashion."
+    )
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {
+            "text": "영어 데이터를 자율적으로 학습하여 개발되었습니다.",
+            "evidence": [1],
+        },
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]

@@ -564,3 +564,50 @@ def test_language_count_includes_dialects_if_counted_together(feature):
     assert not supported(lines[1], lines, [1], "en", feature)
     assert supported(lines[0], lines, [1], "en", feature)
     assert supported(lines[1], lines, [2], "en", feature)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_korean_self_supervised_pretraining_keeps_method_and_data(feature):
+    lines = [
+        "Pretrained model on English language.",
+        "Atlas is a transformers model pretrained on a large corpus of English data "
+        "in a self-supervised fashion.",
+    ]
+    valid = "Atlas는 대규모 영어 말뭉치로 자기지도 방식으로 사전 학습된 모델입니다."
+    assert supported(valid, lines, [2], "ko", feature)
+    assert supported(
+        "방대한 영어 데이터로 자기 지도 사전학습을 했습니다.", lines, [2], "ko", feature
+    )
+    assert not supported(valid, lines, [1], "ko", feature)
+    assert supported(lines[1], lines, [2], "en", feature)
+    for text in (
+        "BERT는 트랜스포머 모델로 영어 데이터를 자율적으로 학습하여 개발되었습니다.",
+        valid.replace("자기지도", "비지도"),
+        valid.replace("자기지도 방식으로 ", ""),
+        valid.replace("사전 ", ""),
+        valid.replace("대규모 ", ""),
+        valid.replace("영어 ", ""),
+        "대규모 영어 말뭉치로 자기지도 사전 학습하지 않았습니다.",
+    ):
+        assert not supported(text, lines, [2], "ko", feature), text
+    assert supported(
+        "자기지도 방식으로 사전 훈련된 모델입니다.",
+        ["A model pre-trained on documents using self-supervised learning."],
+        [1],
+        "ko",
+        feature,
+    )
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_korean_masking_preserves_word_unit_and_requires_cited_effect(feature):
+    lines = [
+        "It randomly masks 15% of the words in a sentence and must predict the masked words.",
+        "It learns a bidirectional representation of the sentence.",
+    ]
+    for unit in ("입력 단어 중 15%", "15%의 단어", "단어의 15%"):
+        assert supported(f"{unit}를 가립니다.", lines, [1], "ko", feature)
+    assert not supported("문장의 15%를 가립니다.", lines, [1], "ko", feature)
+    effect = "입력 단어 중 15%를 가려 문장의 양방향 표현을 학습합니다."
+    assert not supported(effect, lines, [1], "ko", feature)
+    assert supported(effect, lines, [1, 2], "ko", feature)
