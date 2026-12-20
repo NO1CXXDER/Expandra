@@ -95,6 +95,23 @@ def test_request_schema_and_boundary(monkeypatch):
         assert client.request(local, "en", "[1] unique-fence") is None
 
 
+def test_compute_hint_uses_only_local_evidence_numbers_and_fixed_terms():
+    source = (
+        "[1] Background mentioning [91] We show that a model is fast.\n"
+        "[2] We show that SampleName can classify images.\n"
+        "[3] When pre-trained on audio and transferred to new tasks, SampleName "
+        "uses fewer computational resources to train compared to state-of-the-art CNNs."
+    )
+    hint = client._compute_hint(source)
+    assert "[2]" in hint and "[3]" in hint and "[91]" not in hint
+    assert "SampleName" not in hint
+    assert "최신 합성곱 신경망보다" in hint and "전이" in hint
+    assert not client._compute_hint(source.replace("fewer", "no fewer"))
+    assert not client._compute_hint(source.replace("fewer", "more"))
+    assert not client._compute_hint(source.replace("compared", "\n[4] compared"))
+    assert "최신" not in client._compute_hint(source.replace("state-of-the-art ", ""))
+
+
 @pytest.mark.parametrize(
     ("lang", "hint"), [("en", "family of models"), ("ko", "모델군")]
 )

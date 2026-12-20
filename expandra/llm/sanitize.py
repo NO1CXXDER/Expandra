@@ -9,11 +9,15 @@ from markdown_it import MarkdownIt
 
 from expandra.guide.extract import clean, section_name
 from expandra.llm.client import (
+    CNN_BASELINE,
     CONDITIONAL_TUNING,
     FEATURE_LIMIT,
+    LOWER_COMPUTE,
     MAX_FEATURES,
     MAX_REFERENCES,
     MODEL_FAMILY,
+    NEGATED_COST,
+    PRETRAIN_TRANSFER,
     PURPOSE_LIMIT,
 )
 
@@ -142,6 +146,7 @@ _REQUIRES_MENTION = tuple(
         r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
         r"\bknowledge\b|지식",
         r"\bpre[- ]?process\w*\b|전처리",
+        r"\bpre[- ]?train(?:s|ed|ing)?\b|사전\s*(?:학습|훈련)",
         r"\b(?:sequences?|seq2seq)\b|시퀀스",
         r"\bencoders?\b|인코더|부호화기",
         r"\bdecoders?\b|디코더|복호화기",
@@ -217,12 +222,17 @@ _MEMORY_SAVING = re.compile(
     r"\b(?:less|lower|reduc\w*)\s+(?:the\s+)?(?:gpu\s+)?memory\b|메모리.{0,12}(?:절감|줄|감소)",
     re.I,
 )
+_KO_COMPUTE = r"(?:컴퓨팅|컴퓨테이셔널|계산|연산)\s*(?:자원|리소스|량|비용)"
+_COMPUTE = re.compile(rf"\b(?:comput(?:e|ational)|flops)\b|{_KO_COMPUTE}", re.I)
 _KO_LESS_COMPUTE = re.compile(
-    r"적은\s*(?:컴퓨팅|계산|연산)\s*(?:자원|리소스|량)"
-    r"|(?:컴퓨팅|계산|연산)\s*(?:자원|리소스|량).{0,10}(?:적[은게다습]|절감|줄|감소)"
+    rf"(?:더\s*)?(?:적은|낮은|줄어든)\s*{_KO_COMPUTE}"
+    rf"|{_KO_COMPUTE}.{{0,12}}(?:적[은게다습]|낮[은게다습]|절감|줄|감소)"
 )
-_CONV_NET = re.compile(
-    r"\b(?:convolutional (?:neural )?networks?|cnns?)\b|합성곱\s*신경망", re.I
+_KO_CNN_BASELINE = re.compile(
+    r"(?:(?P<best>최신|최고\s*(?:수준|성능)(?:의)?|SOTA)\s*)?"
+    r"(?:합성곱\s*(?:신경망|네트워크)|\bCNNs?)\s*(?:모델\s*)?"
+    r"(?:보다|대비|[과와]\s*비교)",
+    re.I,
 )
 _UNQUALIFIED_LABELS = re.compile(
     r"\bwithout (?:using )?(?:any )?labell?ed (?:examples|data|samples)\b", re.I
@@ -317,18 +327,35 @@ def _quantities(value):
 
 def _lost_comparison(text, cited):
     """인용과 다른 기준 모델이나 크기로 비교 결과를 일반화하지 않는다."""
+    more_text = text
     if _KO_LESS_COMPUTE.search(text):
-        for line in cited:
-            if not re.search(r"\b(?:comput(?:e|ational)|flops)\b", line, re.I):
-                continue
+        costs = [line for line in cited if _COMPUTE.search(line)]
+        if not costs:
+            return True
+        baseline = _KO_CNN_BASELINE.search(text)
+        if baseline and not any(CNN_BASELINE.search(line) for line in costs):
+            return True
+        for line in costs:
             if not re.search(
                 r"\b(?:compared (?:to|with)|versus|vs|than (?!\d))\b", line, re.I
             ):
                 continue
             if not re.search(r"보다|대비|비교", text):
                 return True
-            if _CONV_NET.search(line) and not _CONV_NET.search(text):
-                return True
+            if source := CNN_BASELINE.search(line):
+                if not baseline or bool(source["best"]) != bool(baseline["best"]):
+                    return True
+                if NEGATED_COST.search(line) or re.search(
+                    r"\b(?:more|higher) (?:computational|compute|flops)\b", line, re.I
+                ):
+                    return True
+                if PRETRAIN_TRANSFER.search(line) and not re.search(
+                    r"사전\s*학습.*(?:전이|이전|옮)", text
+                ):
+                    return True
+        # fewer, less에 대응하는 '더 적은'을 증가 표현 검사에서만 제외한다.
+        if any(LOWER_COMPUTE.search(line) for line in costs):
+            more_text = _KO_LESS_COMPUTE.sub("", text)
     # 'A over B, C over D'를 'A and C over B'로 합치면 두 번째 관계가 바뀐다.
     if (
         _MERGED_PREFERENCES.search(text)
@@ -338,7 +365,7 @@ def _lost_comparison(text, cited):
         return True
     comparison = _COMPARISON.search(text)
     # 비교 대상을 생략한 '더 …'도 해당 항목이 인용한 문장에 비교 근거가 필요하다.
-    more = _MORE.search(text)
+    more = _MORE.search(more_text)
     if more and not any(
         pattern.search(line)
         for line in cited

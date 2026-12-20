@@ -42,6 +42,54 @@ _NO_TASK_OPTIMIZATION = re.compile(
 _TRAINING_DATA = re.compile(
     r"^\[([1-9][0-9]{0,2})\] [^\n\[]*?\btrained on\b", re.I | re.M
 )
+CNN_BASELINE = re.compile(
+    r"\b(?:compared (?:to|with)|than|versus|vs\.?)\s+(?:(?:the|a)\s+)?"
+    r"(?:(?P<best>state[- ]of[- ]the[- ]art|sota)\s+)?"
+    r"(?:convolutional (?:neural )?networks?|cnns?)\b",
+    re.I,
+)
+LOWER_COMPUTE = re.compile(
+    r"\b(?:less|fewer|lower) (?:computational (?:resources?|cost)|compute|flops)\b",
+    re.I,
+)
+NEGATED_COST = re.compile(
+    r"\b(?:not|no|never)\b[^.;!?]{0,48}\b(?:less|fewer|lower)\b", re.I
+)
+PRETRAIN_TRANSFER = re.compile(
+    r"\bwhen pre[- ]?trained\b[^.\n]{0,120}\band transferred to\b", re.I
+)
+_METHOD = re.compile(r"^\[([1-9][0-9]{0,2})\] We show that\b", re.I | re.M)
+
+
+def _compute_hint(numbered):
+    """비교 문장 안에서 확인한 조건과 기준만 고정된 한국어 표현으로 안내한다."""
+    for line in numbered.splitlines():
+        number = re.match(r"\[([1-9][0-9]{0,2})\] ", line)
+        if not number or not LOWER_COMPUTE.search(line) or NEGATED_COST.search(line):
+            continue
+        base = CNN_BASELINE.search(line)
+        if not base:
+            continue
+        baseline = "최신 합성곱 신경망" if base["best"] else "합성곱 신경망"
+        task = ""
+        method = _CONTRIBUTION.search(numbered) or _METHOD.search(numbered)
+        if method and method[1] != number[1]:
+            task += (
+                f" purpose는 [{method[1]}]만 인용해 입력, 처리 방법과 작업을 40자 이내로 쓰세요."
+                " purpose에는 사전 학습, 전이, 성능을 넣지 마세요."
+            )
+        task += f" features는 [{number[1]}]만 인용하여 연산 자원 비교를 번역하세요."
+        if PRETRAIN_TRANSFER.search(line) and re.search(r"\bto train\b", line, re.I):
+            task += (
+                " 원문의 학습 데이터와 전이 과제를 넣어 다음 형식을 완성하세요."
+                f" ‘…로 사전 학습한 후 …에 전이하면 {baseline}보다 학습에 필요한 연산 자원이 적습니다.’"
+            )
+        else:
+            task += f" 비교 기준을 ‘{baseline}보다’로 명시하세요."
+        return task + " 원문의 조건이나 비교 대상을 생략하지 마세요."
+    return ""
+
+
 UNKNOWN_PURPOSE = {
     "ko": "원문에 용도가 명시되지 않았습니다.",
     "en": "The source does not state a purpose.",
@@ -66,9 +114,11 @@ def _claim(length):
     }
 
 
-def _schema(lang, numbered):
-    # 학습과 별개의 활용 예를 한 가지로 제한한다. 기존 캐시는 5개까지 검증한다.
-    one_feature = lang == "en" and _NO_TASK_OPTIMIZATION.search(numbered)
+def _schema(lang, numbered, *, compute_comparison=False):
+    # 특정 근거를 지정한 요청만 특징 하나로 제한한다. 기존 캐시는 5개까지 검증한다.
+    one_feature = compute_comparison or (
+        lang == "en" and _NO_TASK_OPTIMIZATION.search(numbered)
+    )
     return {
         "type": "object",
         "additionalProperties": False,
@@ -103,7 +153,7 @@ _INSTRUCTIONS = {
         f"본문에 정의도 작업도 없을 때만 '{UNKNOWN_PURPOSE['ko']}'라고 쓰세요. "
         "features는 용도와 겹치지 않는 구체적인 기능이나 구성 요소 하나만 짧게 설명하세요. "
         "단어만 나열하지 마세요. 근거가 부족하면 빈 배열을 쓰세요. "
-        "원인, 효과, 성능, 비교는 생략하세요. 학습 데이터에서 지원 기능을 추론하지 마세요. "
+        "{result_rule} 학습 데이터에서 지원 기능을 추론하지 마세요. "
         "부정과 한정, 조건, 수치와 단위를 그대로 보존하세요."
     ),
     "en": (
@@ -205,22 +255,32 @@ def _task(lang, numbered):
 
 def request(client, lang, numbered):
     task = _task(lang, numbered)
+    hint = _compute_hint(numbered) if lang == "ko" else ""
+    instructions = _INSTRUCTIONS[lang]
+    if lang == "ko":
+        instructions = instructions.format(
+            result_rule=(
+                "비교는 원문에 조건과 대상이 명시된 연산 자원 비교만 허용합니다."
+                if hint
+                else "원인, 효과, 성능, 비교는 생략하세요."
+            )
+        )
     fence = secrets.token_hex(16)
     document = numbered.replace(fence, "")
     payload = {
         "messages": [
             {
                 "role": "system",
-                "content": _INSTRUCTIONS[lang],
+                "content": instructions,
             },
-            {"role": "user", "content": f"{task}\n{fence}\n{document}\n{fence}"},
+            {"role": "user", "content": f"{task}{hint}\n{fence}\n{document}\n{fence}"},
         ],
         "response_format": {
             "type": "json_schema",
             "json_schema": {
                 "name": "summary",
                 "strict": True,
-                "schema": _schema(lang, numbered),
+                "schema": _schema(lang, numbered, compute_comparison=bool(hint)),
             },
         },
         "chat_template_kwargs": {"enable_thinking": False},

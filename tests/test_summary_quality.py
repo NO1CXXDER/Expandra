@@ -200,6 +200,52 @@ def test_lower_compute_without_the_original_comparison_is_misleading():
     assert check("연산량이 적습니다.", "The computational cost is low.", "ko")
 
 
+_TRANSFER_COST = (
+    "When pre-trained on large amounts of data and transferred to small image "
+    "classification tasks, the model performs well compared to state-of-the-art "
+    "convolutional networks while requiring substantially fewer computational "
+    "resources to train."
+)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "대규모 데이터에 사전 학습된 후, 중간 규모 또는 소규모 이미지 인식 벤치마크로 이전하여 "
+        "훨씬 적은 컴퓨테이셔널 리소스로 훈련 가능",
+        "최신 합성곱 신경망보다 연산 자원이 적게 듭니다.",
+        "사전 학습 후 전이하면 기존 모델보다 계산량이 적습니다.",
+        "사전 학습 후 전이하면 CNN보다 적은 컴퓨팅 리소스가 필요합니다.",
+        "사전 학습 후 전이하면 최신 CNN이 트랜스포머보다 적은 연산 자원을 사용합니다.",
+    ],
+)
+def test_compute_comparison_needs_its_baseline_and_conditions(claim, feature):
+    assert not check(claim, _TRANSFER_COST, "ko", feature=feature)
+
+
+@pytest.mark.parametrize(
+    "comparison",
+    [
+        "최신 합성곱 신경망보다 훨씬 적은 컴퓨테이셔널 리소스로 학습합니다.",
+        "최신 CNN보다 더 적은 연산 자원이 필요합니다.",
+        "최신 합성곱 신경망과 비교해 계산 자원이 적게 듭니다.",
+    ],
+)
+def test_supported_transfer_comparison(comparison):
+    text = "대규모 데이터로 사전 학습 후 소규모 이미지 분류에 전이하면 " + comparison
+    assert check(text, _TRANSFER_COST, "ko", feature=True)
+
+
+def test_reduced_compute_must_come_from_the_cited_sentence():
+    claim = "합성곱 신경망보다 적은 연산 자원이 필요합니다."
+    assert not check(claim, "A model for image classification.", "ko")
+    for relation in ("more", "no fewer"):
+        source = f"It uses {relation} computational resources compared to CNNs."
+        assert not check(claim, source, "ko")
+    assert not check("사전 학습된 트랜스포머입니다.", "It is a Transformer.", "ko")
+
+
 def test_qualifier_applies_only_to_cited_component():
     assert check(
         "어텐션과 합성곱을 결합합니다.",

@@ -461,3 +461,22 @@ def test_unsupported_cached_claim_falls_back_without_inference(
         summary, "_generate", lambda *a: pytest.fail("unexpected request")
     )
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
+
+
+def test_cached_compute_claim_with_missing_baseline_is_hidden(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "Classifies images. Uses fewer computational resources compared to CNNs."
+    assert t("ui.result.verified") in render(db, raw)
+    old = {
+        "purpose": {"text": "이미지를 분류합니다.", "evidence": [1]},
+        "features": [
+            {"text": "훨씬 적은 컴퓨테이셔널 리소스로 훈련 가능", "evidence": [2]}
+        ],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(old),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
