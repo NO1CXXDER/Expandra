@@ -68,6 +68,10 @@ def _check_lang(value: str | None) -> str | None:
     return value
 
 
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def create_app() -> typer.Typer:
     app = typer.Typer(
         cls=LocalizedGroup, add_completion=False, pretty_exceptions_show_locals=False
@@ -88,7 +92,12 @@ def create_app() -> typer.Typer:
     ) -> None:
         # --lang 값은 명령을 등록하기 전에 decide_lang()이 이미 읽었다.
         if ctx.invoked_subcommand is None:
-            typer.echo(ctx.get_help())
+            if _interactive():
+                from expandra.cli.menu import run_menu
+
+                run_menu(ctx)
+            else:
+                typer.echo(ctx.get_help())
             raise typer.Exit(0)
 
     return app
