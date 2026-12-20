@@ -61,6 +61,7 @@ def exclusive_hint(numbered, contribution):
                 return (
                     f"\n원문 끝. purpose는 [{n}]만 인용해 모델 이름과 구조를 한국어 한 문장으로 쓰세요."
                     " ‘순환과 합성곱 없이’와 ‘어텐션만’을 모두 포함하세요."
+                    " ‘구조입니다.’로 문장을 끝내세요. 사용처, 연구 배경, 효과를 덧붙이지 마세요."
                     " text에는 번호를 넣지 마세요. features는 빈 배열로 두세요."
                 )
     return ""

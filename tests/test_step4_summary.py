@@ -280,6 +280,10 @@ def test_feature_hints_stay_outside_untrusted_text(
     assert body.strip() == numbered
     assert "PrivateData" not in task + hint and "[88]" not in hint
     assert bool(hint) == bool(expected)
+    if "어텐션만" in expected:
+        assert (
+            "구조입니다." in hint and "사용처" in hint and "순환과 합성곱 없이" in hint
+        )
     for n, term in zip([2, 4], expected, strict=False):
         assert f"[{n}]" in hint and term in hint
     schema = payload["response_format"]["json_schema"]["schema"]

@@ -475,6 +475,13 @@ def test_attention_omission_does_not_replace_exclusivity(feature):
     assert not supported(
         "이 구조는 순환과 합성곱 없이 어텐션에 기반합니다.", lines, [1], "ko", feature
     )
+    assert not supported(
+        "이 구조는 순환과 합성곱 없이 어텐션만을 기반으로 하며 시퀀스 전환 모델에서 주로 사용됩니다.",
+        lines,
+        [1],
+        "ko",
+        feature,
+    )
     assert supported(
         "이 구조는 순환과 합성곱 없이 어텐션만 사용합니다.", lines, [1], "ko", feature
     )
