@@ -306,3 +306,89 @@ def test_task_hint_separates_sources_without_copying_document_text():
     assert (
         client._schema("en", "[1] A model.")["properties"]["features"]["maxItems"] == 2
     )
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("source", "bad", "good"),
+    [
+        (
+            "Compare vectors with L2 (Euclidean) distances or dot products.",
+            "벡터를 L2(유럽) 거리나 내적으로 비교합니다.",
+            "벡터를 L2(유클리드) 거리나 내적으로 비교합니다.",
+        ),
+        (
+            "Vectors can be compared using dot products.",
+            "벡터를 점적으로 비교합니다.",
+            "벡터를 내적으로 비교할 수 있습니다.",
+        ),
+        (
+            "Some of the methods use a compressed representation of vectors.",
+            "벡터의 압축된 표현을 사용합니다.",
+            "일부 방법은 벡터의 압축된 표현을 사용합니다.",
+        ),
+        (
+            "Some methods use compressed representations and do not require to keep the original vectors.",
+            "일부 방법은 원본 벡터를 보관하지 않고 압축 표현을 사용합니다.",
+            "일부 방법은 압축 표현을 사용해 원본 벡터를 보관할 필요가 없습니다.",
+        ),
+        (
+            "To swap how a model computes, register your own function or load a kernel.",
+            "모델이 계산 방식을 변경할 때 사용자는 함수를 등록할 수 있습니다.",
+            "사용자는 함수를 등록하거나 커널을 불러와 모델의 계산 방식을 변경할 수 있습니다.",
+        ),
+        (
+            "An encoder-decoder model, also called a sequence-to-sequence model.",
+            "인코더와 디코더가 입력과 출력의 시퀀스를 순차적으로 처리합니다.",
+            "인코더와 디코더를 갖춘 시퀀스 변환 모델입니다.",
+        ),
+    ],
+)
+def test_korean_feature_translation_preserves_scope_and_subject(
+    source, bad, good, feature
+):
+    assert not supported(bad, [source], [1], "ko", feature)
+    assert supported(good, [source], [1], "ko", feature)
+
+
+def test_compression_and_mention_of_memory_do_not_establish_savings():
+    lines = [
+        "Some methods use a compressed representation of vectors.",
+        "The index fits in main memory.",
+        "These methods reduce memory usage.",
+    ]
+    claim = "일부 방법은 압축 표현을 사용해 메모리 사용량이 줄어듭니다."
+    assert not supported(claim, lines, [1, 2], "ko")
+    assert supported(claim, lines, [1, 3], "ko")
+    assert supported("일부 방법은 압축 표현을 사용합니다.", lines, [1], "ko")
+    lines[2] = "These methods do not reduce memory usage."
+    assert not supported(claim, lines, [1, 3], "ko")
+    lines[2] = "These methods may reduce memory usage."
+    assert not supported(claim, lines, [1, 3], "ko")
+    assert supported(
+        "일부 방법은 메모리 사용량을 줄일 수 있습니다.", lines, [1, 3], "ko"
+    )
+
+
+def test_explicit_sequential_processing_is_supported():
+    assert supported(
+        "입력을 순차적으로 처리합니다.",
+        ["It processes inputs sequentially."],
+        [1],
+        "ko",
+    )
+
+
+def test_compression_scope_can_be_limited_by_a_cited_example():
+    claim = "이진 벡터를 사용해 원본 벡터를 저장하지 않아도 됩니다."
+    lines = [
+        "Some methods use compressed representations and need not store the original vectors.",
+        "Other methods use binary vectors.",
+    ]
+    assert not supported(claim, lines, [1, 2], "ko")
+    lines[0] = (
+        "Some methods based on binary vectors use compressed representations "
+        "and need not store the original vectors."
+    )
+    assert supported(claim, lines, [1], "ko")
+    assert not supported("모든 방법은 " + claim, lines, [1], "ko")

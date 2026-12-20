@@ -120,9 +120,9 @@ def _claim(length):
     }
 
 
-def _schema(lang, numbered, *, compute_comparison=False):
+def _schema(lang, numbered, *, single_feature=False):
     # 특정 근거를 지정한 요청만 특징 하나로 제한한다. 기존 캐시는 5개까지 검증한다.
-    one_feature = compute_comparison or (
+    one_feature = single_feature or (
         lang == "en" and _NO_TASK_OPTIMIZATION.search(numbered)
     )
     return {
@@ -278,6 +278,61 @@ def _usage_hint(numbered):
     return hint
 
 
+PARTIAL_COMPRESSION = re.compile(
+    r"\bsome (?:of (?:the|these) )?(?:methods|algorithms|indexes|indices)\b"
+    r"[^.!?]{0,240}\bcompressed representations?\b",
+    re.I,
+)
+OPTIONAL_ORIGINAL = re.compile(
+    r"\b(?:do not (?:require|need) to|need not) (?:keep|store|retain) (?:the )?original vectors\b",
+    re.I,
+)
+USER_COMPUTE_CHANGE = re.compile(
+    r"\bto (?:swap|change) how (?:a|the) model computes,\s*(?:register|load|use)\b",
+    re.I,
+)
+_FEATURE_GUIDES = (
+    (
+        re.compile(r"\bEuclidean\)? distances?\b.*\bdot products?\b", re.I),
+        "벡터 비교 방법만 쓰세요. Euclidean distance는 유클리드 거리, dot product는 내적입니다.",
+    ),
+    (
+        PARTIAL_COMPRESSION,
+        "‘일부 방법은’으로 시작해 압축 표현만 설명하세요. 메모리 효과는 추측하지 마세요.",
+    ),
+    (
+        USER_COMPUTE_CHANGE,
+        "‘사용자는’으로 시작해 모델의 계산 방식을 바꾸는 방법을 설명하세요. 선택지는 ‘하거나’로 연결하세요.",
+    ),
+    (
+        re.compile(
+            r"\bencoder[- ]decoder\b.*\b(?:sequence[- ]to[- ]sequence|seq2seq)\b", re.I
+        ),
+        "인코더와 디코더로 구성된 모델의 구조만 설명하세요. 처리 순서는 추측하지 마세요.",
+    ),
+)
+
+
+def _feature_hints(numbered):
+    """문장 단위로 번역할 특징을 고른다. 경계 밖에는 번호와 고정 안내만 둔다."""
+    hints = []
+    for line in numbered.splitlines():
+        match = re.match(r"^\[([1-9][0-9]{0,2})\] (.+)", line)
+        if not match:
+            continue
+        for pattern, guide in _FEATURE_GUIDES:
+            if pattern.search(match[2]):
+                if pattern is PARTIAL_COMPRESSION and OPTIONAL_ORIGINAL.search(
+                    match[2]
+                ):
+                    guide += " 원본 벡터를 보관할 필요가 없다는 점도 명시하세요."
+                hints.append(f"특징 근거는 [{match[1]}]입니다. {guide}")
+                break
+        if len(hints) == 2:
+            break
+    return hints
+
+
 def request(client, lang, numbered):
     task = _task(lang, numbered)
     hint = _compute_hint(numbered) if lang == "ko" else ""
@@ -293,8 +348,16 @@ def request(client, lang, numbered):
     fence = secrets.token_hex(16)
     document = numbered.replace(fence, "")
     content = f"{task}{hint}\n{fence}\n{document}\n{fence}"
+    features = []
     if lang == "ko" and not hint:
-        content += _usage_hint(numbered)
+        if usage := _usage_hint(numbered):
+            content += usage
+        elif features := _feature_hints(numbered):
+            content += (
+                "\n원문 끝. 용도와 특징은 한국어로 쓰세요. features는 아래 번호별로"
+                " 해당 문장 하나만 인용해 짧은 한 문장씩 쓰세요.\n"
+                + "\n".join(features)
+            )
     payload = {
         "messages": [
             {
@@ -308,7 +371,9 @@ def request(client, lang, numbered):
             "json_schema": {
                 "name": "summary",
                 "strict": True,
-                "schema": _schema(lang, numbered, compute_comparison=bool(hint)),
+                "schema": _schema(
+                    lang, numbered, single_feature=bool(hint) or len(features) == 1
+                ),
             },
         },
         "chat_template_kwargs": {"enable_thinking": False},

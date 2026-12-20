@@ -193,6 +193,53 @@ def test_usage_hint_uses_only_the_selected_purpose_and_explicit_training():
     assert not client._usage_hint("[1] Atlas is a model.")
 
 
+@pytest.mark.parametrize(
+    ("lang", "source", "expected"),
+    [
+        (
+            "ko",
+            "[2] Compare Euclidean distances or dot products.\n"
+            "[4] Some methods use compressed representations.",
+            ["유클리드 거리", "일부 방법"],
+        ),
+        (
+            "ko",
+            "[2] To change how the model computes, register your own function.",
+            ["사용자는"],
+        ),
+        (
+            "ko",
+            "[2] An encoder-decoder model, also called a sequence-to-sequence model.",
+            ["인코더와 디코더"],
+        ),
+        ("en", "[2] Compare Euclidean distances or dot products.", []),
+        ("ko", "[2] Compare Euclidean distances.\n[4] Compute dot products.", []),
+    ],
+)
+def test_feature_hints_stay_outside_untrusted_text(monkeypatch, lang, source, expected):
+    monkeypatch.setattr(client.secrets, "token_hex", lambda n: "boundary")
+    numbered = "[1] Example [88] PrivateData.\n" + source
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": []})
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handle), base_url="http://127.0.0.1"
+    ) as local:
+        client.request(local, lang, numbered)
+    (payload,) = requests
+    task, body, hint = payload["messages"][1]["content"].split("boundary")
+    assert body.strip() == numbered
+    assert "PrivateData" not in task + hint and "[88]" not in hint
+    assert bool(hint) == bool(expected)
+    for n, term in zip([2, 4], expected, strict=False):
+        assert f"[{n}]" in hint and term in hint
+    schema = payload["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["features"]["maxItems"] == (len(expected) or 2)
+
+
 def test_korean_usage_rejects_copied_english_in_each_claim():
     lines = [
         "This checkpoint was fine-tuned on SampleCorpus.",

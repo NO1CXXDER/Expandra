@@ -17,8 +17,11 @@ from expandra.llm.client import (
     MAX_REFERENCES,
     MODEL_FAMILY,
     NEGATED_COST,
+    OPTIONAL_ORIGINAL,
+    PARTIAL_COMPRESSION,
     PRETRAIN_TRANSFER,
     PURPOSE_LIMIT,
+    USER_COMPUTE_CHANGE,
 )
 
 MAX_SENTENCES = 120
@@ -133,7 +136,7 @@ _REQUIRES_MENTION = tuple(
         r"\boptimi[sz](?:ed|ation)\b|최적화",
         r"\balign(?:s|ed|ing|ment)?\b|표현\s*정렬",
         r"\b(?:command[- ]line|cli)\b|명령줄",
-        r"\bserial(?:ly)?\b|\bsequential(?:ly)?\b|직렬(?!화)|순차",
+        r"\b(?:serial(?:ly)?|sequential(?:ly)?)\b|직렬(?!화)|순차|순서대로|차례대로",
         r"mobile|모바일|스마트폰",
         r"android|안드로이드",
         r"\bios\b|아이폰",
@@ -219,7 +222,10 @@ _GAIN = re.compile(
     re.I,
 )
 _MEMORY_SAVING = re.compile(
-    r"\b(?:less|lower|reduc\w*)\s+(?:the\s+)?(?:gpu\s+)?memory\b|메모리.{0,12}(?:절감|줄|감소)",
+    r"\b(?:less|lower|reduc\w*|sav(?:e[sd]?|ing))\s+(?:the\s+)?(?:gpu\s+)?memory\b"
+    r"|\bmemory (?:savings?|reduction|(?:usage|consumption) (?:is )?(?:lower|reduced))\b"
+    r"|메모리(?:\s*(?:사용량|요구량|소비량|사용|공간))?[이가을를]?\s*(?:절감|줄|감소|절약)"
+    r"|(?:적은|낮은|줄어든)\s*(?:GPU\s*)?메모리",
     re.I,
 )
 _KO_COMPUTE = r"(?:컴퓨팅|컴퓨테이셔널|계산|연산)\s*(?:자원|리소스|량|비용)"
@@ -404,9 +410,46 @@ def _lost_comparison(text, cited):
     return False
 
 
+def _limited_compression(text, source):
+    """‘일부’라는 한정이나 원문에서 예로 든 압축 방식이 남아야 한다."""
+    if re.search(r"(?:모든|전체)\s*(?:방법|알고리즘|인덱스)", text):
+        return False
+    if re.search(r"일부|몇몇|특정\s*(?:방법|알고리즘|인덱스)", text):
+        return True
+    return bool(
+        re.search(r"\bbinary vectors?\b", source, re.I)
+        and "이진 벡터" in text
+        or re.search(r"\bquantization codes?\b", source, re.I)
+        and "양자화 코드" in text
+    )
+
+
 def _bad_korean_translation(text, cited):
     """인용한 구성 요소의 한정과 제외가 한국어에서 뒤집히지 않는지 확인한다."""
     if "콜로네이션" in text or text.startswith("기술명은"):
+        return True
+    if re.search(r"유럽(?:식)?\s*\)?\s*거리|L2\s*[(\[]?\s*유럽", text, re.I) and any(
+        re.search(r"\bEuclidean\b", line, re.I) for line in cited
+    ):
+        return True
+    if "점적" in text and any(
+        re.search(r"\bdot products?\b", line, re.I) for line in cited
+    ):
+        return True
+    # 계산 방식을 바꾸는 명령의 주체는 사용자다.
+    if any(USER_COMPUTE_CHANGE.search(line) for line in cited) and re.search(
+        r"모델(?:이|은)\s*(?:직접\s*|스스로\s*)?(?:계산|연산)\s*방식(?:을|를)\s*(?:변경|바꾸|바꿉|바꿀)",
+        text,
+    ):
+        return True
+    if re.search(r"압축|원본\s*벡터", text) and any(
+        PARTIAL_COMPRESSION.search(line) and not _limited_compression(text, line)
+        for line in cited
+    ):
+        return True
+    if any(OPTIONAL_ORIGINAL.search(line) for line in cited) and re.search(
+        r"원본\s*벡터(?:를|는)?\s*(?:보관|저장|유지)하지\s*않(?!아도)", text
+    ):
         return True
     if re.search(_KO_ATTENTION, text, re.I) and any(
         _ATTENTION_ONLY.search(line) for line in cited
@@ -432,10 +475,32 @@ def _training_goals(text):
     }
 
 
+def _supports_memory_saving(text, line):
+    """절감 효과와 그 조건을 같은 근거 문장에서 확인한다."""
+    if not _MEMORY_SAVING.search(line) or re.search(
+        r"\b(?:not|never|no)\b.{0,16}\b(?:reduc|sav|lower|less)|줄지 않|줄이지 않|절감하지 않",
+        line,
+        re.I,
+    ):
+        return False
+    if _POSSIBLE.search(line) and not _POSSIBLE.search(text):
+        return False
+    if re.search(r"\bgpu memory\b", line, re.I) and not re.search(
+        r"\bgpu\b", text, re.I
+    ):
+        return False
+    return True
+
+
 def _lost_condition(text, cited):
     """조건이 붙은 성능 주장을 무조건적인 특성으로 바꿨는지 검사한다."""
     if MODEL_FAMILY.search(text) and not any(
         MODEL_FAMILY.search(line) for line in cited
+    ):
+        return True
+    # 압축 표현을 쓴다는 사실만으로 메모리 사용량 감소를 단정할 수 없다.
+    if _MEMORY_SAVING.search(text) and not any(
+        _supports_memory_saving(text, line) for line in cited
     ):
         return True
     if (
@@ -476,11 +541,6 @@ def _lost_condition(text, cited):
             and not _MODE.search(text)
         ):
             return True
-        if _MEMORY_SAVING.search(text) and re.search(r"\bgpu memory\b", line, re.I):
-            if not re.search(r"\bgpu\b", text, re.I) or (
-                _POSSIBLE.search(line) and not _POSSIBLE.search(text)
-            ):
-                return True
         # 특정 데이터셋의 레이블 표본을 쓰지 않았다는 말은 모든 레이블을 배제하지 않는다.
         if _UNQUALIFIED_LABELS.search(text) and re.search(
             r"\bwithout\b.{0,80}\b(?:original|\d[\d.,]*[km]?)\s+labell?ed\b",
