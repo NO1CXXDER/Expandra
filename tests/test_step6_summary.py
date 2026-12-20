@@ -156,6 +156,28 @@ def test_mistranslated_cached_summary_is_hidden_without_regeneration(db, monkeyp
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
 
 
+def test_korean_repeated_feature_hidden_only_after_verification(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    body = "Atlas relies solely on attention.\nIt processes audio."
+    purpose = {"text": "Atlas는 어텐션만 사용한 모델입니다.", "evidence": [1]}
+    repeated = {"text": "Atlas는 오직 어텐션만 사용합니다.", "evidence": [1]}
+    detail = {"text": "음성을 처리합니다.", "evidence": [2]}
+    raw = {"purpose": purpose, "features": [repeated, detail]}
+    monkeypatch.setattr(summary, "_generate", Mock(return_value=raw))
+    out = render(db, body)
+    assert purpose["text"] in out and repeated["text"] not in out
+    assert detail["text"] in out and "[2] It processes audio." in out
+    cached = json.loads(db[0].execute("SELECT body FROM summary").fetchone()[0])
+    assert cached["features"] == [repeated, detail]
+    assert render(db, body) == out.removeprefix(t("ui.result.working") + "\n")
+    summary._generate.assert_called_once()
+    assert not summary._repeats_purpose(purpose, {**repeated, "evidence": [2]})
+    assert not summary._repeats_purpose(
+        purpose, {**repeated, "text": "어텐션만 사용하지 않습니다."}
+    )
+
+
 def test_old_summary_missing_bound_is_not_displayed_or_regenerated(db, monkeypatch):
     set_lang("en")
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")

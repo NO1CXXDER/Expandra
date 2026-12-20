@@ -54,6 +54,20 @@ def display_text(claim, lines, lang):
     return text
 
 
+def _repeats_purpose(purpose, feature):
+    """같은 근거에서 용도 문구를 그대로 되풀이한 한국어 특징만 접는다."""
+    if set(purpose["evidence"]) != set(feature["evidence"]):
+        return False
+
+    # 비교할 때만 '오직 …만'과 '…만', '사용합니다'와 '사용한'을 통일한다.
+    def phrase(claim):
+        text = claim["text"].strip().rstrip(".")
+        text = re.sub(r"\b오직 (?=(?:\S+ ){0,2}\S+만(?:\s|으로|을))", "", text)
+        return re.sub(r"합니다$", "한", text)
+
+    return f" {phrase(feature)} " in f" {phrase(purpose)} "
+
+
 def _save(conn, key, lang, digest, model, data, lines):
     valid = verified(data, lines, lang)
     body = {}
@@ -175,6 +189,8 @@ def summarize(conn, key, items, emit, *, prepared=None):
     if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
         emit(t("ui.result.purpose_unconfirmed"))
     else:
+        if lang == "ko":
+            claims = [c for c in claims if not _repeats_purpose(purpose, c)]
         claims = [purpose, *claims]
     seen = set()
     for claim in claims:
