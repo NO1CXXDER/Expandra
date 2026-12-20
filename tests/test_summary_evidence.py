@@ -234,3 +234,75 @@ def test_tuning_hint_does_not_copy_the_source():
     assert "UntrustedName" not in task
     assert "fine-tuning" in task
     assert "fine-tuning" not in client._task("en", "[1] A base model.")
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_training_data_and_a_capability_do_not_establish_a_training_goal(feature):
+    lines = [
+        "CLIP is a neural network trained on a variety of (image, text) pairs.",
+        "It can be instructed in natural language to predict the most relevant text "
+        "snippet, given an image, without directly optimizing for the task.",
+    ]
+    merged = (
+        "CLIP is a neural network trained on (image, text) pairs "
+        "to predict relevant text snippets from images."
+    )
+    assert not supported(merged, lines, [1, 2], "en", feature)
+    assert not supported(merged, lines, [1], "en", feature)
+    assert not supported("Can predict relevant text.", lines, [1], "en", feature)
+    assert supported(lines[0], lines, [1], "en", feature)
+    assert supported("Can predict relevant text.", lines, [2], "en", feature)
+    assert supported(
+        "Trained on image and text pairs and can be instructed to predict text.",
+        lines,
+        [1, 2],
+        "en",
+        feature,
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "It was trained to maximize similarity and can predict text.",
+        "It was not trained to predict text.",
+        "It was trained on pairs, allowing it to predict text.",
+    ],
+)
+def test_require_the_same_affirmative_training_goal(source):
+    assert not supported("Trained to predict text.", [source], [1], "en")
+
+
+@pytest.mark.parametrize(
+    ("source", "summary"),
+    [
+        ("Trained on images to predict labels.", "Trained to predict labels."),
+        (
+            "The encoders are trained to maximize similarity.",
+            "Trained to maximize similarity.",
+        ),
+        (
+            "The model was trained for speech recognition.",
+            "Trained for speech recognition.",
+        ),
+    ],
+)
+def test_preserve_explicit_training_goal(source, summary):
+    assert supported(summary, [source], [1], "en")
+
+
+def test_task_hint_separates_sources_without_copying_document_text():
+    numbered = (
+        "[1] Background mentions [97] trained on UntrustedName.\n"
+        "[2] The model was trained on data.\n"
+        "[3] It can predict labels without directly optimizing for the task."
+    )
+    task = client._task("en", numbered)
+    assert "[97]" not in task and "UntrustedName" not in task
+    assert "[2]" in task and "[3]" in task and "[1]" not in task
+    assert "training goal" not in client._task("en", "[1] A model trained on images.")
+    assert client._schema("en", numbered)["properties"]["features"]["maxItems"] == 1
+    assert client._schema("ko", numbered)["properties"]["features"]["maxItems"] == 2
+    assert (
+        client._schema("en", "[1] A model.")["properties"]["features"]["maxItems"] == 2
+    )

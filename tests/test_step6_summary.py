@@ -425,26 +425,34 @@ def test_cached_unsupported_feature_rejects_whole_summary(db, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("raw", "claim"),
+    ("raw", "claim", "refs"),
     [
         (
             "This tool supports inference. It also provides training tools.",
             "Supports inference and training.",
+            [1],
         ),
         (
             "The model can be fine-tuned to create state-of-the-art models.",
             "Creates state-of-the-art models.",
+            [1],
+        ),
+        (
+            "The network is trained on image and text pairs. "
+            "It can predict text without directly optimizing for the task.",
+            "The network is trained on image and text pairs to predict text.",
+            [1, 2],
         ),
     ],
 )
-def test_old_cached_claim_missing_a_citation_falls_back_without_inference(
-    db, monkeypatch, raw, claim
+def test_unsupported_cached_claim_falls_back_without_inference(
+    db, monkeypatch, raw, claim, refs
 ):
     set_lang("en")
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
     assert t("ui.result.verified") in render(db, raw)
     cached = {
-        "purpose": {"text": claim, "evidence": [1]},
+        "purpose": {"text": claim, "evidence": refs},
         "features": [],
     }
     with db[0]:

@@ -146,6 +146,7 @@ _REQUIRES_MENTION = tuple(
         r"\bencoders?\b|인코더|부호화기",
         r"\bdecoders?\b|디코더|복호화기",
         r"\b(?:inference|reasoning)\b|추론",
+        r"\bpredict(?:s|ed|ing|ions?)?\b|예측",
         r"\b(?:translat\w*|nmt)\b|번역",
         r"\b(?:convolution(?:s|al)?|cnns?)\b|합성곱|컨볼루션",
         r"(?<![a-z])attention(?![a-z])|[어애]텐션",
@@ -162,6 +163,17 @@ _META_PURPOSE = re.compile(
     re.I,
 )
 _FINE_TUNING = re.compile(r"\bfine[- ]?tun\w*|미세\s*조정|파인\s*튜닝", re.I)
+# 학습 데이터 뒤에 붙인 목적과 별도 절의 활용 예를 구별한다.
+_TRAINING_GOAL = re.compile(
+    r"(?<![\w-])(?P<negated>(?:not|never) (?:directly )?)?"
+    r"(?:pre[- ]?trained|trained|fine[- ]?tuned|optimi[sz]ed)"
+    r"(?: (?:on|with|using|from) "
+    r"(?:(?!\b(?:can|could|may|is|are|was|were|used|instructed|allowing|enabling|to|for)\b)"
+    r"[^.;!?]){1,160}?)?"
+    r" (?:in order to|to|for) (?:(?:a|an|the) )?"
+    r"(?P<goal>[a-z][a-z-]*)\b",
+    re.I,
+)
 _NO_TUNING = re.compile(
     r"\b(?:without|no|does not require) (?:any )?fine[- ]?tuning\b"
     r"|(?:미세\s*조정|파인\s*튜닝)\s*없이",
@@ -379,6 +391,17 @@ def _bad_korean_translation(text, cited):
     return False
 
 
+def _training_goals(text):
+    return {
+        match["goal"].lower()
+        for match in _TRAINING_GOAL.finditer(text)
+        if not match["negated"]
+        and not re.match(
+            r"(?:epochs?|steps?|hours?|days?|weeks?|months?)$", match["goal"], re.I
+        )
+    }
+
+
 def _lost_condition(text, cited):
     """조건이 붙은 성능 주장을 무조건적인 특성으로 바꿨는지 검사한다."""
     if MODEL_FAMILY.search(text) and not any(
@@ -399,6 +422,13 @@ def _lost_condition(text, cited):
                 capability.search(line) for line in cited
             ):
                 return True
+    # 'trained on ...'과 'can ...'을 합쳐 'trained to ...'로 바꿀 수 없다.
+    # 같은 목적 동사나 명사가 학습 표현과 함께 한 인용문에 있어야 한다.
+    goals = _training_goals(text)
+    if goals and not goals.issubset(
+        goal for line in cited for goal in _training_goals(line)
+    ):
+        return True
     # 사전 학습 방식과 미세 조정으로 얻는 결과를 한 주장으로 합치지 않는다.
     if _BEST_RESULT.search(text) and not any(_BEST_RESULT.search(s) for s in cited):
         return True

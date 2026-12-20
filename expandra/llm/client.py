@@ -33,6 +33,15 @@ _DEFINITION = re.compile(
 _EXCLUSIVE_BASIS = re.compile(
     r"(?<!not )\b(?:based|rel(?:y|ies|ying)) (?:solely|exclusively|only) on\b", re.I
 )
+_NO_TASK_OPTIMIZATION = re.compile(
+    r"^\[([1-9][0-9]{0,2})\] .*?\bwithout (?:"
+    r"(?:directly )?(?:optimi[sz]ing|training) for (?:the|this|a) task"
+    r"|(?:any )?task[- ]specific (?:optimi[sz]ation|training|fine[- ]?tuning))\b",
+    re.I | re.M,
+)
+_TRAINING_DATA = re.compile(
+    r"^\[([1-9][0-9]{0,2})\] [^\n\[]*?\btrained on\b", re.I | re.M
+)
 UNKNOWN_PURPOSE = {
     "ko": "원문에 용도가 명시되지 않았습니다.",
     "en": "The source does not state a purpose.",
@@ -57,20 +66,22 @@ def _claim(length):
     }
 
 
-_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["purpose", "features"],
-    "properties": {
-        "purpose": _claim(PURPOSE_LIMIT),
-        "features": {
-            "type": "array",
-            # 생성은 짧게 제한하되 기존 캐시는 문서상 상한(5개)까지 읽는다.
-            "maxItems": 2,
-            "items": _claim(FEATURE_LIMIT),
+def _schema(lang, numbered):
+    # 학습과 별개의 활용 예를 한 가지로 제한한다. 기존 캐시는 5개까지 검증한다.
+    one_feature = lang == "en" and _NO_TASK_OPTIMIZATION.search(numbered)
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["purpose", "features"],
+        "properties": {
+            "purpose": _claim(PURPOSE_LIMIT),
+            "features": {
+                "type": "array",
+                "maxItems": 1 if one_feature else 2,
+                "items": _claim(FEATURE_LIMIT),
+            },
         },
-    },
-}
+    }
 
 
 def _unique_keys(pairs):
@@ -160,6 +171,17 @@ def _task(lang, numbered):
             " Omit downstream tasks and results that require fine-tuning."
             " For features, quote an input or component verbatim from its own cited sentence."
         )
+    if lang == "en" and (capability := _NO_TASK_OPTIMIZATION.search(numbered)):
+        training = _TRAINING_DATA.search(numbered)
+        if training and training[1] != capability[1]:
+            task += (
+                f" For purpose copy only the definition in [{training[1]}]."
+                f" Cite [{training[1]}] alone. Stop after the training data."
+            )
+        task += (
+            f" For the only feature state what the model can do in [{capability[1]}]."
+            f" Cite [{capability[1]}] alone. Never merge these facts into a training goal."
+        )
     if MODEL_FAMILY.search(numbered):
         task += (
             " 여러 모델을 통칭할 때는 ‘모델군’이라고 쓰세요."
@@ -195,7 +217,11 @@ def request(client, lang, numbered):
         ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "summary", "strict": True, "schema": _SCHEMA},
+            "json_schema": {
+                "name": "summary",
+                "strict": True,
+                "schema": _schema(lang, numbered),
+            },
         },
         "chat_template_kwargs": {"enable_thinking": False},
         "temperature": 0.2,
