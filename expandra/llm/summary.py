@@ -11,12 +11,23 @@ import httpx
 
 from expandra.common.timeutil import now_utc
 from expandra.i18n import get_lang, t
-from expandra.llm import client, server
+from expandra.llm import client, prompt, server
 from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
 
 # 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
 _TERMS = (
+    (
+        re.compile(r"\bgeneral-purpose speech recognition\b", re.I),
+        "일반적인 음성 인식",
+        "범용 음성 인식",
+    ),
+    (
+        re.compile(r"\btransformers? model pre[- ]?trained\b", re.I),
+        "트랜스포머 모델로 사전 학습된 모델",
+        "사전 학습된 트랜스포머 모델",
+    ),
     (re.compile(r"\bspeech recognition\b", re.I), "구두 인식", "음성 인식"),
+    (prompt.MASKED_WORDS, "%가 가리고", "%를 가리고"),
     (re.compile(r"\btranscrib\w*.*\bspeech\b", re.I), "구두를", "음성을"),
     (re.compile(r"\binference\b", re.I), "인ference", "추론"),
     (
@@ -26,6 +37,21 @@ _TERMS = (
     ),
     (re.compile(r"\btransformers?\b", re.I), "전개 모델", "트랜스포머 모델"),
     (re.compile(r"\btransformers?\b", re.I), "전개자", "트랜스포머"),
+    (re.compile(r"\btransformers?\b", re.I), "변환기 모델", "트랜스포머 모델"),
+    (re.compile(r"\bimage patches\b", re.I), "이미지 피스", "이미지 패치"),
+    (
+        re.compile(
+            r"^(?!.*\b(?:competitions?|contests?|challenges?)\b).*\bimage recognition benchmarks?\b",
+            re.I,
+        ),
+        "이미지 인식 대회",
+        "이미지 인식 벤치마크",
+    ),
+    (
+        re.compile(r"\bnamed entity recognition\b", re.I),
+        "명의 엔티티 인식",
+        "개체명 인식",
+    ),
     (
         re.compile(r"\bsequences? of image patches\b", re.I),
         "이미지 풍부한 시퀀스",
@@ -33,6 +59,16 @@ _TERMS = (
     ),
     (re.compile(r"\bdense vectors?\b", re.I), "밀도 벡터", "밀집 벡터"),
     (re.compile(r"\bcomputer vision\b", re.I), "컴퓨터 비주얼", "컴퓨터 비전"),
+    # 구현 코드를 통일해도 모델의 내부 설계가 같아지는 것은 아니다.
+    (
+        re.compile(
+            r"\bshare (?:one|the same|a common) code structure\b"
+            r"|\bhow (?:every|each) model is written\b.{0,80}\bshare (?:one|the same) structure\b",
+            re.I,
+        ),
+        "동일한 구조를 공유",
+        "동일한 코드 구조를 공유",
+    ),
 )
 
 
@@ -45,6 +81,30 @@ def display_text(claim, lines, lang):
             ):
                 text = text.replace(variant, preferred)
     return text
+
+
+def _repeats_purpose(purpose, feature, lang="ko"):
+    """같은 근거에서 용도 문구를 그대로 되풀이한 특징만 접는다."""
+    if set(purpose["evidence"]) != set(feature["evidence"]):
+        return False
+
+    if lang == "en":
+        # 학습 저장소의 용도 안에 이미 나온 작업 구절만 비교한다.
+        description = purpose["text"]
+        if not prompt.TRAINING_REPO.search(description):
+            return False
+        task = re.escape(feature["text"].strip().rstrip("."))
+        return bool(
+            task and re.search(rf"(?<![\w-]){task}(?![\w-])", description, re.I)
+        )
+
+    # 비교할 때만 '오직 …만'과 '…만', '사용합니다'와 '사용한'을 통일한다.
+    def phrase(claim):
+        text = claim["text"].strip().rstrip(".")
+        text = re.sub(r"\b오직 (?=(?:\S+ ){0,2}\S+만(?:\s|으로|을))", "", text)
+        return re.sub(r"합니다$", "한", text)
+
+    return f" {phrase(feature)} " in f" {phrase(purpose)} "
 
 
 def _save(conn, key, lang, digest, model, data, lines):
@@ -86,8 +146,9 @@ def _generate(conn, paths, mode, lang, numbered):
         label = "원문 예시" if lang == "ko" else "Source example"
         return {"purpose": {"text": label, "evidence": [1]}, "features": []}
     binary, model = paths
+    deadline = server.summary_deadline()
     args = server.validate(conn, binary, model)
-    with server.local_server(binary, model, args) as local:
+    with server.local_server(binary, model, args, deadline=deadline) as local:
         return client.request(local, lang, numbered)
 
 
@@ -168,6 +229,7 @@ def summarize(conn, key, items, emit, *, prepared=None):
     if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
         emit(t("ui.result.purpose_unconfirmed"))
     else:
+        claims = [c for c in claims if not _repeats_purpose(purpose, c, lang)]
         claims = [purpose, *claims]
     seen = set()
     for claim in claims:

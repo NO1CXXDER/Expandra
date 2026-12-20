@@ -136,6 +136,48 @@ def test_unsafe_cached_claim_is_checked_again(db, monkeypatch):
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
 
 
+def test_mistranslated_cached_summary_is_hidden_without_regeneration(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "A network based solely on attention, dispensing with recurrence and convolutions."
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {
+            "text": "주로 어텐션을 사용하고 순환과 콜로네이션을 제외합니다.",
+            "evidence": [1],
+        },
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
+
+
+def test_korean_repeated_feature_hidden_only_after_verification(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    body = "Atlas relies solely on attention.\nIt processes audio."
+    purpose = {"text": "Atlas는 어텐션만 사용한 모델입니다.", "evidence": [1]}
+    repeated = {"text": "Atlas는 오직 어텐션만 사용합니다.", "evidence": [1]}
+    detail = {"text": "음성을 처리합니다.", "evidence": [2]}
+    raw = {"purpose": purpose, "features": [repeated, detail]}
+    monkeypatch.setattr(summary, "_generate", Mock(return_value=raw))
+    out = render(db, body)
+    assert purpose["text"] in out and repeated["text"] not in out
+    assert detail["text"] in out and "[2] It processes audio." in out
+    cached = json.loads(db[0].execute("SELECT body FROM summary").fetchone()[0])
+    assert cached["features"] == [repeated, detail]
+    assert render(db, body) == out.removeprefix(t("ui.result.working") + "\n")
+    summary._generate.assert_called_once()
+    assert not summary._repeats_purpose(purpose, {**repeated, "evidence": [2]})
+    assert not summary._repeats_purpose(
+        purpose, {**repeated, "text": "어텐션만 사용하지 않습니다."}
+    )
+
+
 def test_old_summary_missing_bound_is_not_displayed_or_regenerated(db, monkeypatch):
     set_lang("en")
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
@@ -271,6 +313,78 @@ def test_late_health_response_does_not_start_inference(monkeypatch):
     assert proc.wait.call_count == 2
 
 
+def test_exhausted_budget_does_not_launch_a_server(monkeypatch):
+    monkeypatch.setattr(server, "_available_port", lambda: pytest.fail("late startup"))
+    with pytest.raises(TimeoutError):
+        with server.local_server("llama-server", "fixture.gguf", [], deadline=0):
+            pytest.fail("late inference")
+
+
+@pytest.mark.parametrize("delay", ["response", "stall", "shutdown", "none"])
+def test_show_shares_one_deadline_and_does_not_cache_timeouts(
+    db, monkeypatch, tmp_path, delay
+):
+    set_lang("en")
+    clock = Mock(return_value=0.0)
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=clock))
+    paths = (tmp_path / "llama-server", tmp_path / "fixture.gguf")
+    monkeypatch.setattr(server, "configured", lambda conn: paths)
+    monkeypatch.setattr(server, "_available_port", lambda: 32123)
+    proc = Mock()
+    proc.poll.return_value = None
+    start = Mock(return_value=proc)
+    monkeypatch.setattr(server.subprocess, "Popen", start)
+    timer = Mock()
+    monkeypatch.setattr(server, "Timer", timer)
+
+    def validate(*args):
+        clock.return_value += 2
+        return ["--jinja"]
+
+    def health(*args, **kwargs):
+        clock.return_value += 19
+        return httpx.Response(200)
+
+    def respond(*args):
+        if delay == "stall":
+            # POST가 끝나지 않아도 별도 타이머가 서버를 종료한다.
+            timer.call_args.args[1]()
+            proc.kill.assert_called_once()
+            proc.poll.return_value = -9
+            raise httpx.ReadError("closed")
+        clock.return_value += 50 if delay == "response" else 37
+        return {"purpose": {"text": "Processes text.", "evidence": [1]}, "features": []}
+
+    def wait(timeout=None):
+        if timeout is None:
+            proc.kill.assert_called_once()
+            return
+        assert timeout == (0 if delay == "response" else 2)
+        if delay == "shutdown":
+            clock.return_value += timeout
+            raise server.subprocess.TimeoutExpired("llama-server", timeout)
+
+    proc.wait.side_effect = wait
+    monkeypatch.setattr(server, "validate", validate)
+    monkeypatch.setattr(httpx.Client, "get", health)
+    monkeypatch.setattr(client, "request", respond)
+    raw = "Processes text."
+    output = render(db, raw)
+    assert "--no-warmup" in start.call_args.args[0]
+    assert timer.call_args.args[0] == 60 - server.SHUTDOWN_RESERVE - 2
+    timer.return_value.start.assert_called_once()
+    timer.return_value.cancel.assert_called_once()
+    if delay == "stall":
+        proc.terminate.assert_not_called()
+    else:
+        proc.terminate.assert_called_once()
+    if delay == "none":
+        assert t("ui.result.verified") in output
+    else:
+        assert output.endswith(t("ui.result.fallback") + "\n" + raw)
+        assert db[0].execute("SELECT count(*) FROM summary").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("lang", ["ko", "en"])
 def test_unspecified_purpose_has_no_arbitrary_citation(db, monkeypatch, lang):
     set_lang(lang)
@@ -308,3 +422,110 @@ def test_cached_unsupported_feature_rejects_whole_summary(db, monkeypatch):
         summary, "_generate", lambda *a: pytest.fail("unexpected request")
     )
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
+
+
+@pytest.mark.parametrize(
+    ("raw", "claim", "refs"),
+    [
+        (
+            "This tool supports inference. It also provides training tools.",
+            "Supports inference and training.",
+            [1],
+        ),
+        (
+            "The model can be fine-tuned to create state-of-the-art models.",
+            "Creates state-of-the-art models.",
+            [1],
+        ),
+        (
+            "The network is trained on image and text pairs. "
+            "It can predict text without directly optimizing for the task.",
+            "The network is trained on image and text pairs to predict text.",
+            [1, 2],
+        ),
+    ],
+)
+def test_unsupported_cached_claim_falls_back_without_inference(
+    db, monkeypatch, raw, claim, refs
+):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {"text": claim, "evidence": refs},
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
+
+
+def test_cached_compute_claim_with_missing_baseline_is_hidden(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "Classifies images. Uses fewer computational resources compared to CNNs."
+    assert t("ui.result.verified") in render(db, raw)
+    old = {
+        "purpose": {"text": "이미지를 분류합니다.", "evidence": [1]},
+        "features": [
+            {"text": "훨씬 적은 컴퓨테이셔널 리소스로 훈련 가능", "evidence": [2]}
+        ],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(old),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
+
+
+def test_repeated_training_tasks_only_hidden_in_display(db, monkeypatch):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    body = (
+        "Update: try our new project.\nA repository for training/finetuning small models.\n"
+        "Train new models from scratch."
+    )
+    purpose = {
+        "text": "A repository for training and fine-tuning small models.",
+        "evidence": [2],
+    }
+    repeated = {"text": "Training and fine-tuning", "evidence": [2]}
+    detail = {"text": "train new models from scratch", "evidence": [3]}
+    data = {"purpose": purpose, "features": [repeated, detail]}
+    monkeypatch.setattr(summary, "_generate", Mock(return_value=data))
+    out = render(db, body)
+    assert purpose["text"] in out and detail["text"] in out
+    assert repeated["text"] not in out
+    cached = json.loads(db[0].execute("SELECT body FROM summary").fetchone()[0])
+    assert cached["features"] == [repeated, detail]
+    assert render(db, body) == out.removeprefix(t("ui.result.working") + "\n")
+    summary._generate.assert_called_once()
+    assert not summary._repeats_purpose(purpose, {**repeated, "evidence": [3]}, "en")
+    assert not summary._repeats_purpose(purpose, {**repeated, "text": "tuning"}, "en")
+
+
+def test_cached_autonomous_learning_mistranslation_uses_excerpt(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = (
+        "BERT is a transformers model pretrained on a large corpus of English data "
+        "in a self-supervised fashion."
+    )
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {
+            "text": "영어 데이터를 자율적으로 학습하여 개발되었습니다.",
+            "evidence": [1],
+        },
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
