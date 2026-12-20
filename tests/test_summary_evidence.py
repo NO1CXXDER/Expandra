@@ -370,6 +370,28 @@ def test_compression_and_mention_of_memory_do_not_establish_savings():
     )
 
 
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("source", "claim", "expected"),
+    [
+        ("It can reduce GPU memory usage.", "메모리 부담이 줄어듭니다.", False),
+        ("It uses less GPU memory.", "메모리 사용을 크게 줄입니다.", False),
+        ("It can reduce GPU memory usage.", "GPU 메모리 부담이 줄어듭니다.", False),
+        ("It fits in memory.", "메모리를 크게 절약합니다.", False),
+        (
+            "It can reduce GPU memory usage.",
+            "GPU 메모리 사용량을 줄일 수 있습니다.",
+            True,
+        ),
+        ("It uses less GPU memory.", "GPU 메모리 부담이 줄어듭니다.", True),
+    ],
+)
+def test_korean_memory_savings_preserve_gpu_and_possibility(
+    source, claim, expected, feature
+):
+    assert supported(claim, [source], [1], "ko", feature) is expected
+
+
 def test_explicit_sequential_processing_is_supported():
     assert supported(
         "입력을 순차적으로 처리합니다.",

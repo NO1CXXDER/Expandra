@@ -228,7 +228,7 @@ _GAIN = re.compile(
 _MEMORY_SAVING = re.compile(
     r"\b(?:less|lower|reduc\w*|sav(?:e[sd]?|ing))\s+(?:the\s+)?(?:gpu\s+)?memory\b"
     r"|\bmemory (?:savings?|reduction|(?:usage|consumption) (?:is )?(?:lower|reduced))\b"
-    r"|메모리(?:\s*(?:사용량|요구량|소비량|사용|공간))?[이가을를]?\s*(?:절감|줄|감소|절약)"
+    r"|메모리.{0,12}(?:절감|줄|감소|절약)"
     r"|(?:적은|낮은|줄어든)\s*(?:GPU\s*)?메모리",
     re.I,
 )
