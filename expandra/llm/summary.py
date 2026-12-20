@@ -16,6 +16,16 @@ from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
 
 # 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
 _TERMS = (
+    (
+        re.compile(r"\bgeneral-purpose speech recognition\b", re.I),
+        "일반적인 음성 인식",
+        "범용 음성 인식",
+    ),
+    (
+        re.compile(r"\btransformers? model pre[- ]?trained\b", re.I),
+        "트랜스포머 모델로 사전 학습된 모델",
+        "사전 학습된 트랜스포머 모델",
+    ),
     (re.compile(r"\bspeech recognition\b", re.I), "구두 인식", "음성 인식"),
     (re.compile(r"\btranscrib\w*.*\bspeech\b", re.I), "구두를", "음성을"),
     (re.compile(r"\binference\b", re.I), "인ference", "추론"),

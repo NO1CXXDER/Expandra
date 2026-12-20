@@ -200,6 +200,13 @@ _MEMORY_SAVING = re.compile(
     r"\b(?:less|lower|reduc\w*)\s+(?:the\s+)?(?:gpu\s+)?memory\b|메모리.{0,12}(?:절감|줄|감소)",
     re.I,
 )
+_KO_LESS_COMPUTE = re.compile(
+    r"적은\s*(?:컴퓨팅|계산|연산)\s*(?:자원|리소스|량)"
+    r"|(?:컴퓨팅|계산|연산)\s*(?:자원|리소스|량).{0,10}(?:적[은게다습]|절감|줄|감소)"
+)
+_CONV_NET = re.compile(
+    r"\b(?:convolutional (?:neural )?networks?|cnns?)\b|합성곱\s*신경망", re.I
+)
 _UNQUALIFIED_LABELS = re.compile(
     r"\bwithout (?:using )?(?:any )?labell?ed (?:examples|data|samples)\b", re.I
 )
@@ -293,6 +300,18 @@ def _quantities(value):
 
 def _lost_comparison(text, cited):
     """인용과 다른 기준 모델이나 크기로 비교 결과를 일반화하지 않는다."""
+    if _KO_LESS_COMPUTE.search(text):
+        for line in cited:
+            if not re.search(r"\b(?:comput(?:e|ational)|flops)\b", line, re.I):
+                continue
+            if not re.search(
+                r"\b(?:compared (?:to|with)|versus|vs|than (?!\d))\b", line, re.I
+            ):
+                continue
+            if not re.search(r"보다|대비|비교", text):
+                return True
+            if _CONV_NET.search(line) and not _CONV_NET.search(text):
+                return True
     # 'A over B, C over D'를 'A and C over B'로 합치면 두 번째 관계가 바뀐다.
     if (
         _MERGED_PREFERENCES.search(text)

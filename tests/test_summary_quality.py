@@ -109,6 +109,16 @@ def test_list_item_can_be_cited_along_with_its_introduction():
     ("source", "variant", "preferred"),
     [
         ("Speech recognition model.", "구두 인식", "음성 인식"),
+        (
+            "General-purpose speech recognition.",
+            "일반적인 음성 인식 모델",
+            "범용 음성 인식 모델",
+        ),
+        (
+            "A transformers model pretrained on text.",
+            "트랜스포머 모델로 사전 학습된 모델입니다.",
+            "사전 학습된 트랜스포머 모델입니다.",
+        ),
         ("Sequences of image patches.", "이미지 풍부한 시퀀스", "이미지 패치 시퀀스"),
         ("Searches dense vectors.", "밀도 벡터", "밀집 벡터"),
         ("Transcribes Korean speech.", "한국어 구두를", "한국어 음성을"),
@@ -167,6 +177,14 @@ def test_korean_exclusions_and_unsupported_results(text, feature):
 )
 def test_korean_exclusive_scope(text):
     assert check(text, _ARCHITECTURE, "ko")
+
+
+def test_lower_compute_without_the_original_comparison_is_misleading():
+    line = "It uses fewer computational resources compared to convolutional networks."
+    assert not check("적은 컴퓨팅 자원이 필요합니다.", line, "ko")
+    assert not check("기존 모델보다 연산량이 적습니다.", line, "ko")
+    assert check("합성곱 신경망보다 적은 컴퓨팅 자원이 필요합니다.", line, "ko")
+    assert check("연산량이 적습니다.", "The computational cost is low.", "ko")
 
 
 def test_qualifier_applies_only_to_cited_component():
