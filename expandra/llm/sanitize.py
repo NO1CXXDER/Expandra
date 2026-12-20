@@ -8,6 +8,7 @@ from unicodedata import normalize
 from markdown_it import MarkdownIt
 
 from expandra.guide.extract import clean, section_name
+from expandra.llm import prompt
 from expandra.llm.client import (
     CNN_BASELINE,
     CONDITIONAL_TUNING,
@@ -146,8 +147,10 @@ _REQUIRES_MENTION = tuple(
         r"\b(?:nlp|natural language processing)\b|자연어\s*처리",
         r"\b(?:latest|recent|newest) research\b|(?:최신|최근)\s*연구",
         r"\benglish\b|영어",
-        r"\b(?:retrieval|retrievers?|search(?:es|ed|ing)?)\b|검색",
+        r"\b(?:retriev(?:al|ers?|es?|ed|ing)|search(?:es|ed|ing)?)\b|검색",
         r"\bknowledge\b|지식",
+        r"\bdiffusion pipelines?\b|확산\s*파이프라인",
+        r"\bnoise schedulers?\b|노이즈\s*스케줄러",
         r"\bpre[- ]?process\w*\b|전처리",
         r"\bpre[- ]?train(?:s|ed|ing)?\b|사전\s*(?:학습|훈련)",
         r"\b(?:sequences?|seq2seq)\b|시퀀스",
@@ -249,16 +252,9 @@ _LANGUAGE_SUPPORT = re.compile(
     re.I,
 )
 _TRANSLATE = re.compile(r"\btranslat\w*\b|번역", re.I)
-_ATTENTION_ONLY = re.compile(
-    r"(?<!not )\b(?:solely|exclusively|only) (?:on )?(?:self[- ])?attention\b", re.I
-)
 _KO_ATTENTION = r"(?:[어애]텐션|주의\s*집중|attention)(?:\s*메커니즘)?"
 _KO_ONLY = re.compile(
     rf"(?:오직|전적으로|오로지)\s*{_KO_ATTENTION}|{_KO_ATTENTION}\s*(?:에|으로)?만(?!큼|이?\s*아니)",
-    re.I,
-)
-_OMITTED_LAYERS = re.compile(
-    r"\b(?:dispensing with|without) (?:recurrence and convolutions?|convolutions? and recurrence)\b",
     re.I,
 )
 _LAYER = r"(?:순환|합성곱|컨볼루션)(?:\s*(?:연산|구조|계층|네트워크))?"
@@ -424,9 +420,44 @@ def _limited_compression(text, source):
     )
 
 
+_TASK = re.compile(r"개체명?\s*인식|텍스트\s*분류|태깅|파싱|구문\s*분석")
+_PRETRAINED_MODEL = re.compile(
+    r"트랜스포머|(?<![a-z])(?:transformers?|bert)(?![a-z])|사전\s*(?:학습|훈련).{0,8}모델",
+    re.I,
+)
+_PER_TOKEN = re.compile(r"토큰\s*(?:마다|당|별|단위)|각\s*토큰")
+_SINGLE_VARIANT = re.compile(
+    r"(?:(?:한|다른|두\s*번째)\s*(?:방식|방법|형식|모델|유형)|하나)"
+    r"(?:에서)?(?:만|는|은|가|이)"
+    r"|(?:있는|하는)\s*(?:한\s*)?(?:변형|방식|방법|형식)이\s*(?:있|존재)"
+)
+
+
+def _lost_scope(text, cited):
+    # 같은 문장에 나열된 별도 기능을 특정 모델의 지원 작업으로 합치지 않는다.
+    if _TASK.search(text) and any(prompt.TASK_LIST.search(line) for line in cited):
+        # ‘태깅을 지원하며, BERT로 다중 작업 학습도 한다’처럼 절을 분리하면 허용한다.
+        clauses = re.split(r"[.;]|(?:지원|제공|수행)(?:하며|하고)", text)
+        if any(
+            _TASK.search(part) and _PRETRAINED_MODEL.search(part) for part in clauses
+        ):
+            return True
+    # 토큰별 선택은 두 방식 중 한쪽에만 허용된다.
+    if _PER_TOKEN.search(text) and any(
+        prompt.PASSAGE_ALTERNATIVES.search(line) for line in cited
+    ):
+        if re.search(
+            r"둘\s*다|모두|공통|두\s*(?:가지\s*)?(?:방식|형식|방법)에서", text
+        ):
+            return True
+        if not _SINGLE_VARIANT.search(text) or re.search(r"다른\s*문장", text):
+            return True
+    return False
+
+
 def _bad_korean_translation(text, cited):
     """인용한 구성 요소의 한정과 제외가 한국어에서 뒤집히지 않는지 확인한다."""
-    if "콜로네이션" in text or text.startswith("기술명은"):
+    if "콜로네이션" in text or text.startswith("기술명은") or _lost_scope(text, cited):
         return True
     if re.search(r"유럽(?:식)?\s*\)?\s*거리|L2\s*[(\[]?\s*유럽", text, re.I) and any(
         re.search(r"\bEuclidean\b", line, re.I) for line in cited
@@ -452,11 +483,11 @@ def _bad_korean_translation(text, cited):
     ):
         return True
     if re.search(_KO_ATTENTION, text, re.I) and any(
-        _ATTENTION_ONLY.search(line) for line in cited
+        prompt.ATTENTION_ONLY.search(line) for line in cited
     ):
         if re.search(r"주로|대부분|위주", text) or not _KO_ONLY.search(text):
             return True
-    if any(_OMITTED_LAYERS.search(line) for line in cited):
+    if any(prompt.OMITTED_LAYERS.search(line) for line in cited):
         # 한 요소만 제외하고 다른 요소는 사용한다고 쓴 경우도 확인한다.
         remaining = _KO_OMISSION.sub("", text)
         if re.search(_LAYER, remaining):
@@ -641,7 +672,10 @@ def verified(data, lines, lang):
             return False
         # 콜론으로 끝나는 설명 문장도 있다. 단순 목록 도입부만으로는 항목을 입증할 수 없다.
         if all(
-            section_name(line) or _LIST_INTRO.search(line) or _FRAGMENT.search(line)
+            section_name(line)
+            or _LIST_INTRO.search(line)
+            or prompt.COMPONENT_INTRO.search(line)
+            or _FRAGMENT.search(line)
             for line in cited
         ):
             return False

@@ -392,3 +392,89 @@ def test_compression_scope_can_be_limited_by_a_cited_example():
     )
     assert supported(claim, lines, [1], "ko")
     assert not supported("모든 방법은 " + claim, lines, [1], "ko")
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_parallel_capabilities_do_not_assign_tasks_to_pretrained_models(feature):
+    lines = [
+        "We offer neural network models for tagging, named entity recognition and "
+        "text classification, and multi-task learning with pre-trained transformers.",
+        "Multi-task learning with pretrained transformers like BERT.",
+        "We use pretrained transformers for named entity recognition and text classification.",
+    ]
+    claim = "트랜스포머와 같은 사전 학습된 모델을 사용하여 개체명 인식, 텍스트 분류 등 다양한 작업을 수행합니다."
+    assert not supported(claim, lines, [1], "ko", feature)
+    assert not supported(claim, lines, [1, 2], "ko", feature)
+    assert supported(claim, lines, [3], "ko", feature)
+    for good in (
+        "신경망 모델은 개체명 인식과 텍스트 분류를 지원합니다.",
+        "BERT를 이용해 다중 작업 학습을 수행합니다.",
+        "태깅을 지원하며 BERT로 다중 작업 학습도 수행합니다.",
+    ):
+        assert supported(good, lines, [1, 2], "ko", feature)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_token_level_retrieval_is_scoped_to_one_formulation(feature):
+    lines = [
+        "We compare two methods, one conditions on the same retrieved passages "
+        "for the sequence, the other can use different passages per token.",
+        "Both approaches can use different passages per token.",
+    ]
+    for bad in (
+        "생성된 문장 내에서 토큰당 다른 문장을 사용할 수 있는 두 가지 형식이 있습니다.",
+        "두 방식 모두 토큰마다 다른 문단을 사용할 수 있습니다.",
+        "다른 방식은 각 토큰에 다른 문장을 사용할 수 있습니다.",
+    ):
+        assert not supported(bad, lines, [1], "ko", feature)
+    assert supported(
+        "생성 시 토큰당 다른 문맥을 사용할 수 있는 변형이 있습니다.",
+        lines,
+        [1],
+        "ko",
+        feature,
+    )
+    assert supported(
+        "한 방식은 같은 검색 문단을 사용하고, 다른 방식은 토큰마다 다른 문단을 사용할 수 있습니다.",
+        lines,
+        [1],
+        "ko",
+        feature,
+    )
+    assert supported(
+        "두 방식 모두 토큰마다 다른 문단을 사용할 수 있습니다.",
+        lines,
+        [2],
+        "ko",
+        feature,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "item", "wrong"),
+    [("Diffusion pipelines", 2, 3), ("Interchangeable noise schedulers", 3, 2)],
+)
+def test_component_must_be_in_cited_item(text, item, wrong):
+    lines = [
+        "The library provides two core components:",
+        "Diffusion pipelines for inference.",
+        "Interchangeable noise schedulers for different speeds.",
+    ]
+    assert not supported(text, lines, [1], "en", True)
+    assert not supported(text, lines, [1, wrong], "en", True)
+    assert supported(text, lines, [item], "en", True)
+    assert supported(text, lines, [1, item], "en", True)
+    assert not supported("Adapter modules", lines, [1], "en", True)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_attention_omission_does_not_replace_exclusivity(feature):
+    lines = [
+        "We propose a network based solely on attention, without recurrence and convolutions."
+    ]
+    assert not supported(
+        "이 구조는 순환과 합성곱 없이 어텐션에 기반합니다.", lines, [1], "ko", feature
+    )
+    assert supported(
+        "이 구조는 순환과 합성곱 없이 어텐션만 사용합니다.", lines, [1], "ko", feature
+    )

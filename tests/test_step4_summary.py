@@ -194,29 +194,75 @@ def test_usage_hint_uses_only_the_selected_purpose_and_explicit_training():
 
 
 @pytest.mark.parametrize(
-    ("lang", "source", "expected"),
+    ("lang", "source", "expected", "max_features"),
     [
         (
             "ko",
             "[2] Compare Euclidean distances or dot products.\n"
             "[4] Some methods use compressed representations.",
             ["유클리드 거리", "일부 방법"],
+            2,
         ),
         (
             "ko",
             "[2] To change how the model computes, register your own function.",
             ["사용자는"],
+            1,
         ),
         (
             "ko",
             "[2] An encoder-decoder model, also called a sequence-to-sequence model.",
             ["인코더와 디코더"],
+            1,
         ),
-        ("en", "[2] Compare Euclidean distances or dot products.", []),
-        ("ko", "[2] Compare Euclidean distances.\n[4] Compute dot products.", []),
+        (
+            "ko",
+            "[2] Neural network models for named entity recognition, "
+            "multi-task learning with pretrained transformers.",
+            ["신경망 모델"],
+            1,
+        ),
+        (
+            "ko",
+            "[2] One uses the same retrieved passages, the other may use different passages per token.",
+            ["다른 방식은"],
+            1,
+        ),
+        (
+            "en",
+            "[2] PrivateData has three components:\n"
+            "[4] PrivateData [88] image encoder.\n[8] PrivateData denoising module.",
+            ["list heading", "[8]"],
+            2,
+        ),
+        ("en", "[2] A library offers three core components:", [], 2),
+        (
+            "ko",
+            "[2] We propose a model based solely on attention.\n"
+            "[4] The baseline runs without recurrence and convolutions.",
+            [],
+            2,
+        ),
+        (
+            "ko",
+            "[2] We propose a model not based solely on attention, without recurrence and convolutions.",
+            [],
+            2,
+        ),
+        (
+            "ko",
+            "[2] We propose PrivateData [88] based solely on attention, "
+            "dispensing with recurrence and convolutions.\n[4] PrivateData is a model.",
+            ["어텐션만"],
+            2,
+        ),
+        ("en", "[2] Compare Euclidean distances or dot products.", [], 2),
+        ("ko", "[2] Compare Euclidean distances.\n[4] Compute dot products.", [], 2),
     ],
 )
-def test_feature_hints_stay_outside_untrusted_text(monkeypatch, lang, source, expected):
+def test_feature_hints_stay_outside_untrusted_text(
+    monkeypatch, lang, source, expected, max_features
+):
     monkeypatch.setattr(client.secrets, "token_hex", lambda n: "boundary")
     numbered = "[1] Example [88] PrivateData.\n" + source
     requests = []
@@ -237,7 +283,7 @@ def test_feature_hints_stay_outside_untrusted_text(monkeypatch, lang, source, ex
     for n, term in zip([2, 4], expected, strict=False):
         assert f"[{n}]" in hint and term in hint
     schema = payload["response_format"]["json_schema"]["schema"]
-    assert schema["properties"]["features"]["maxItems"] == (len(expected) or 2)
+    assert schema["properties"]["features"]["maxItems"] == max_features
 
 
 def test_korean_usage_rejects_copied_english_in_each_claim():

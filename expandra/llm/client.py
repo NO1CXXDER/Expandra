@@ -4,6 +4,8 @@ import json
 import re
 import secrets
 
+from expandra.llm import prompt
+
 RESPONSE_TIMEOUT = 120
 MAX_TOKENS = 1024
 PURPOSE_LIMIT = 200
@@ -35,9 +37,6 @@ _CHECKPOINT = re.compile(
     r"^\[([1-9][0-9]{0,2})\] this (?:particular )?checkpoint "
     r"(?:has been|was|is) fine[- ]?tuned on \S",
     re.I | re.M,
-)
-_EXCLUSIVE_BASIS = re.compile(
-    r"(?<!not )\b(?:based|rel(?:y|ies|ying)) (?:solely|exclusively|only) on\b", re.I
 )
 _NO_TASK_OPTIMIZATION = re.compile(
     r"^\[([1-9][0-9]{0,2})\] .*?\bwithout (?:"
@@ -250,7 +249,7 @@ def _task(lang, numbered):
         ]
         if terms:
             task += " 번역할 때 참고할 용어는 " + ", ".join(terms) + "입니다."
-        if _EXCLUSIVE_BASIS.search(numbered):
+        if prompt.EXCLUSIVE_BASIS.search(numbered):
             task += (
                 " 특정 요소에만 기반한다고 명시한 경우 그 명사 바로 뒤에 조사 ‘만’을 붙이세요. "
                 "배제한 요소도 있으면 ‘없이’로 이어 한 문장에 구조를 설명하세요. "
@@ -293,6 +292,14 @@ USER_COMPUTE_CHANGE = re.compile(
 )
 _FEATURE_GUIDES = (
     (
+        prompt.TASK_LIST,
+        "neural network models for 다음의 작업 이름만 골라 ‘신경망 모델은 …을 지원합니다.’로 쓰세요. multi-task learning 이후는 생략하세요. 사전 학습이나 모델명은 넣지 마세요.",
+    ),
+    (
+        prompt.PASSAGE_ALTERNATIVES,
+        "두 방식의 차이가 하나의 특징입니다. ‘한 방식은 …을 사용하고, 다른 방식은 …을 사용할 수 있습니다.’ 형식으로 두 절을 한 문장에 쓰세요. passages는 문단, per token은 토큰마다로 옮기세요.",
+    ),
+    (
         re.compile(r"\bEuclidean\)? distances?\b.*\bdot products?\b", re.I),
         "벡터 비교 방법만 쓰세요. Euclidean distance는 유클리드 거리, dot product는 내적입니다.",
     ),
@@ -316,17 +323,12 @@ _FEATURE_GUIDES = (
 def _feature_hints(numbered):
     """문장 단위로 번역할 특징을 고른다. 경계 밖에는 번호와 고정 안내만 둔다."""
     hints = []
-    for line in numbered.splitlines():
-        match = re.match(r"^\[([1-9][0-9]{0,2})\] (.+)", line)
-        if not match:
-            continue
+    for number, line in prompt.NUMBERED.findall(numbered):
         for pattern, guide in _FEATURE_GUIDES:
-            if pattern.search(match[2]):
-                if pattern is PARTIAL_COMPRESSION and OPTIONAL_ORIGINAL.search(
-                    match[2]
-                ):
+            if pattern.search(line):
+                if pattern is PARTIAL_COMPRESSION and OPTIONAL_ORIGINAL.search(line):
                     guide += " 원본 벡터를 보관할 필요가 없다는 점도 명시하세요."
-                hints.append(f"특징 근거는 [{match[1]}]입니다. {guide}")
+                hints.append(f"특징 근거는 [{number}]입니다. {guide}")
                 break
         if len(hints) == 2:
             break
@@ -349,9 +351,15 @@ def request(client, lang, numbered):
     document = numbered.replace(fence, "")
     content = f"{task}{hint}\n{fence}\n{document}\n{fence}"
     features = []
-    if lang == "ko" and not hint:
+    if lang == "en":
+        content += prompt.component_hint(numbered)
+    elif not hint:
         if usage := _usage_hint(numbered):
             content += usage
+        elif exclusive := prompt.exclusive_hint(
+            numbered, _CONTRIBUTION.search(numbered)
+        ):
+            content += exclusive
         elif features := _feature_hints(numbered):
             content += (
                 "\n원문 끝. 용도와 특징은 한국어로 쓰세요. features는 아래 번호별로"
