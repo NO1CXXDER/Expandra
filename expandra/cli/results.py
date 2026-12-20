@@ -264,7 +264,7 @@ def source_lines(item, confirmed):
                 yield "    └────"
 
 
-def show(conn, tech_id):
+def show(conn, tech_id, *, retry_summary=False):
     conn.execute("SAVEPOINT expandra_show")
     try:
         key = current_tech_id(conn, tech_id) if 0 < tech_id < 2**63 else None
@@ -293,4 +293,11 @@ def show(conn, tech_id):
     for item in items:
         for message in source_lines(item, confirmed):
             typer.echo(message)
-    summarize(conn, key, items, lambda msg: typer.echo(text(msg)), prepared=prepared)
+    summarize(
+        conn,
+        key,
+        items,
+        lambda msg: typer.echo(text(msg)),
+        prepared=prepared,
+        retry=retry_summary,
+    )

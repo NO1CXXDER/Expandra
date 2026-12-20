@@ -12,7 +12,13 @@ import httpx
 from expandra.common.timeutil import now_utc
 from expandra.i18n import get_lang, t
 from expandra.llm import client, prompt, server
-from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
+from expandra.llm.sanitize import (
+    safe_excerpt,
+    sentences,
+    split_card_header,
+    suspicious,
+    verified,
+)
 
 # 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
 _TERMS = (
@@ -159,17 +165,36 @@ class SummaryInput(NamedTuple):
 
 def prepare(items) -> SummaryInput:
     """설치 안내 전에 경고할 수 있도록 원문과 마크다운을 푼 평문을 미리 검사한다."""
-    docs = [
-        item["summary"] if item["source"] == "arxiv" else item["body"] for item in items
-    ]
-    docs = [doc for doc in docs if doc]
+    docs = []
+    flagged = False
+    for item in items:
+        doc = item["summary"] if item["source"] == "arxiv" else item["body"]
+        if not doc:
+            continue
+        flagged = flagged or suspicious(doc)
+        if item["source"] == "huggingface":
+            header, doc = split_card_header(doc)
+            # 머리말과 본문에 걸친 지시까지 검사하되 요약과 발췌에는 본문만 쓴다.
+            if header:
+                flagged = flagged or suspicious(" ".join(sentences([header + doc])))
+        docs.append(doc)
     lines = sentences(docs)
-    return SummaryInput(
-        lines, any(suspicious(doc) for doc in docs) or suspicious(" ".join(lines))
-    )
+    return SummaryInput(lines, flagged or suspicious(" ".join(lines)))
 
 
-def summarize(conn, key, items, emit, *, prepared=None):
+def _read_cached(row, lines, lang):
+    if not row["verified"]:
+        return None
+    try:
+        data = json.loads(row["body"])
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if isinstance(data, dict):
+        data.pop("sentences", None)
+    return data if verified(data, lines, lang) else None
+
+
+def summarize(conn, key, items, emit, *, prepared=None, retry=False):
     lines, flagged = prepared if prepared is not None else prepare(items)
 
     def excerpt(reason):
@@ -201,11 +226,9 @@ def summarize(conn, key, items, emit, *, prepared=None):
             WHERE tech_id=? AND lang=? AND source_sha256=? AND model=?""",
             (key, lang, digest, model),
         ).fetchone()
-        if cached:
-            data = json.loads(cached["body"]) if cached["verified"] else None
-            if isinstance(data, dict):
-                data.pop("sentences", None)
-        else:
+        data = _read_cached(cached, lines, lang) if cached else None
+        # 실패도 저장한다. 같은 입력은 명시적으로 재시도할 때만 다시 생성한다.
+        if cached is None or (retry and data is None):
             emit(t("ui.result.working"))
             result = _generate(conn, paths, mode, lang, numbered)
             data = _save(conn, key, lang, digest, model, result, lines)
@@ -220,7 +243,7 @@ def summarize(conn, key, items, emit, *, prepared=None):
         httpx.HTTPError,
     ):
         return excerpt("fallback")
-    if not verified(data, lines, lang):
+    if data is None:
         return excerpt("rejected")
     emit(t("ui.result.verified"))
     purpose = data["purpose"]

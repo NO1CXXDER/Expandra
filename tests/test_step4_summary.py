@@ -432,3 +432,32 @@ def test_transfer_scales_are_bound_to_the_comparison_and_never_copy_source():
     )
     hint = client._compute_hint(other + "\n[8] " + line[4:].split(",")[0])
     assert "중소 규모" not in hint and "대규모 데이터" not in hint
+
+
+def test_english_task_and_architecture_hint_uses_matching_subject_and_numbers(
+    monkeypatch,
+):
+    monkeypatch.setattr(client.secrets, "token_hex", lambda n: "boundary")
+    source = (
+        "[2] PrivateName is a state-of-the-art model for speech recognition and translation.\n"
+        "[3] OtherName is a Transformer based encoder-decoder model.\n"
+        "[5] PrivateName is a Transformer based encoder-decoder model."
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": []})
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handle), base_url="http://127.0.0.1"
+    ) as local:
+        client.request(local, "en", source)
+        client.request(local, "en", source.split("\n[5]")[0])
+    task, doc, hint = requests[0]["messages"][1]["content"].split("boundary")
+    assert doc.strip() == source
+    assert "[2]" in hint and "[5]" in hint and "[3]" not in hint
+    assert "PrivateName" not in task + hint
+    schema = requests[0]["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["features"]["maxItems"] == 1
+    assert requests[1]["messages"][1]["content"].endswith("boundary")
