@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from importlib.resources import files
 from pathlib import Path
+from threading import Timer
 
 import httpx
 import psutil
@@ -18,6 +19,8 @@ from expandra.llm.client import RESPONSE_TIMEOUT
 from expandra.store.settings import get_setting, set_setting
 
 READY_TIMEOUT = 60
+SUMMARY_TIMEOUT = 60
+SHUTDOWN_RESERVE = 1
 CONTEXT_SIZE = 8192
 
 
@@ -66,8 +69,17 @@ def _available_port():
         return sock.getsockname()[1]
 
 
+def summary_deadline():
+    return time.monotonic() + SUMMARY_TIMEOUT
+
+
 @contextmanager
-def local_server(binary, model, args):
+def local_server(binary, model, args, *, deadline=None):
+    if deadline is None:
+        deadline = summary_deadline()
+    cutoff = deadline - SHUTDOWN_RESERVE
+    if time.monotonic() >= cutoff:
+        raise TimeoutError("llama-server")
     port = _available_port()
     key = secrets.token_hex(32)
     env = {
@@ -91,6 +103,7 @@ def local_server(binary, model, args):
         *args,
         "--offline",
         "--no-webui",
+        "--no-warmup",
         "--parallel",
         "1",
     ]
@@ -107,10 +120,14 @@ def local_server(binary, model, args):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        # HTTP 읽기 제한은 데이터가 도착할 때마다 갱신된다. 준비와 응답을
+        # 합친 시간이 지나면 이번 show가 띄운 프로세스만 중단한다.
+        watchdog = Timer(max(0, cutoff - time.monotonic()), lambda: proc.kill())
         try:
-            deadline = time.monotonic() + READY_TIMEOUT
+            watchdog.start()
+            ready_by = min(cutoff, time.monotonic() + READY_TIMEOUT)
             while proc.poll() is None:
-                remaining = deadline - time.monotonic()
+                remaining = ready_by - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("llama-server")
                 try:
@@ -118,20 +135,27 @@ def local_server(binary, model, args):
                     if (
                         health.status_code == 200
                         and proc.poll() is None
-                        and time.monotonic() <= deadline
+                        and time.monotonic() < ready_by
                     ):
                         break
                 except httpx.TransportError:
                     pass
-                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+                time.sleep(min(0.2, max(0, ready_by - time.monotonic())))
             else:
                 raise TimeoutError("llama-server")
             yield client
+            if time.monotonic() >= cutoff:
+                raise TimeoutError("llama-server")
         finally:
+            watchdog.cancel()
+            if watchdog.is_alive():
+                watchdog.join()
             if proc.poll() is None:
                 proc.terminate()
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=min(5, max(0, deadline - time.monotonic())))
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("llama-server")

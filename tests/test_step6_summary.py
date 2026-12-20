@@ -313,6 +313,78 @@ def test_late_health_response_does_not_start_inference(monkeypatch):
     assert proc.wait.call_count == 2
 
 
+def test_exhausted_budget_does_not_launch_a_server(monkeypatch):
+    monkeypatch.setattr(server, "_available_port", lambda: pytest.fail("late startup"))
+    with pytest.raises(TimeoutError):
+        with server.local_server("llama-server", "fixture.gguf", [], deadline=0):
+            pytest.fail("late inference")
+
+
+@pytest.mark.parametrize("delay", ["response", "stall", "shutdown", "none"])
+def test_show_shares_one_deadline_and_does_not_cache_timeouts(
+    db, monkeypatch, tmp_path, delay
+):
+    set_lang("en")
+    clock = Mock(return_value=0.0)
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=clock))
+    paths = (tmp_path / "llama-server", tmp_path / "fixture.gguf")
+    monkeypatch.setattr(server, "configured", lambda conn: paths)
+    monkeypatch.setattr(server, "_available_port", lambda: 32123)
+    proc = Mock()
+    proc.poll.return_value = None
+    start = Mock(return_value=proc)
+    monkeypatch.setattr(server.subprocess, "Popen", start)
+    timer = Mock()
+    monkeypatch.setattr(server, "Timer", timer)
+
+    def validate(*args):
+        clock.return_value += 2
+        return ["--jinja"]
+
+    def health(*args, **kwargs):
+        clock.return_value += 19
+        return httpx.Response(200)
+
+    def respond(*args):
+        if delay == "stall":
+            # POST가 끝나지 않아도 별도 타이머가 서버를 종료한다.
+            timer.call_args.args[1]()
+            proc.kill.assert_called_once()
+            proc.poll.return_value = -9
+            raise httpx.ReadError("closed")
+        clock.return_value += 50 if delay == "response" else 37
+        return {"purpose": {"text": "Processes text.", "evidence": [1]}, "features": []}
+
+    def wait(timeout=None):
+        if timeout is None:
+            proc.kill.assert_called_once()
+            return
+        assert timeout == (0 if delay == "response" else 2)
+        if delay == "shutdown":
+            clock.return_value += timeout
+            raise server.subprocess.TimeoutExpired("llama-server", timeout)
+
+    proc.wait.side_effect = wait
+    monkeypatch.setattr(server, "validate", validate)
+    monkeypatch.setattr(httpx.Client, "get", health)
+    monkeypatch.setattr(client, "request", respond)
+    raw = "Processes text."
+    output = render(db, raw)
+    assert "--no-warmup" in start.call_args.args[0]
+    assert timer.call_args.args[0] == 60 - server.SHUTDOWN_RESERVE - 2
+    timer.return_value.start.assert_called_once()
+    timer.return_value.cancel.assert_called_once()
+    if delay == "stall":
+        proc.terminate.assert_not_called()
+    else:
+        proc.terminate.assert_called_once()
+    if delay == "none":
+        assert t("ui.result.verified") in output
+    else:
+        assert output.endswith(t("ui.result.fallback") + "\n" + raw)
+        assert db[0].execute("SELECT count(*) FROM summary").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("lang", ["ko", "en"])
 def test_unspecified_purpose_has_no_arbitrary_citation(db, monkeypatch, lang):
     set_lang(lang)

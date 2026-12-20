@@ -127,8 +127,9 @@ def _generate(conn, paths, mode, lang, numbered):
         label = "원문 예시" if lang == "ko" else "Source example"
         return {"purpose": {"text": label, "evidence": [1]}, "features": []}
     binary, model = paths
+    deadline = server.summary_deadline()
     args = server.validate(conn, binary, model)
-    with server.local_server(binary, model, args) as local:
+    with server.local_server(binary, model, args, deadline=deadline) as local:
         return client.request(local, lang, numbered)
 
 
