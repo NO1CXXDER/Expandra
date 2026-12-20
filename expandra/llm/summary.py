@@ -11,7 +11,7 @@ import httpx
 
 from expandra.common.timeutil import now_utc
 from expandra.i18n import get_lang, t
-from expandra.llm import client, server
+from expandra.llm import client, prompt, server
 from expandra.llm.sanitize import safe_excerpt, sentences, suspicious, verified
 
 # 검증을 통과한 문장에 한해, 인용한 영어 원문이 뒷받침하는 용어만 표시할 때 통일한다.
@@ -82,10 +82,20 @@ def display_text(claim, lines, lang):
     return text
 
 
-def _repeats_purpose(purpose, feature):
-    """같은 근거에서 용도 문구를 그대로 되풀이한 한국어 특징만 접는다."""
+def _repeats_purpose(purpose, feature, lang="ko"):
+    """같은 근거에서 용도 문구를 그대로 되풀이한 특징만 접는다."""
     if set(purpose["evidence"]) != set(feature["evidence"]):
         return False
+
+    if lang == "en":
+        # 학습 저장소의 용도 안에 이미 나온 작업 구절만 비교한다.
+        description = purpose["text"]
+        if not prompt.TRAINING_REPO.search(description):
+            return False
+        task = re.escape(feature["text"].strip().rstrip("."))
+        return bool(
+            task and re.search(rf"(?<![\w-]){task}(?![\w-])", description, re.I)
+        )
 
     # 비교할 때만 '오직 …만'과 '…만', '사용합니다'와 '사용한'을 통일한다.
     def phrase(claim):
@@ -218,8 +228,7 @@ def summarize(conn, key, items, emit, *, prepared=None):
     if purpose["text"].strip() == client.UNKNOWN_PURPOSE[lang]:
         emit(t("ui.result.purpose_unconfirmed"))
     else:
-        if lang == "ko":
-            claims = [c for c in claims if not _repeats_purpose(purpose, c)]
+        claims = [c for c in claims if not _repeats_purpose(purpose, c, lang)]
         claims = [purpose, *claims]
     seen = set()
     for claim in claims:

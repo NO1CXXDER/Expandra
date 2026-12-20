@@ -256,6 +256,28 @@ def test_usage_hint_uses_only_the_selected_purpose_and_explicit_training():
             ["어텐션만"],
             2,
         ),
+        (
+            "en",
+            "[2] A repository for training and fine-tuning medium-sized models.",
+            ["Cite only [2]"],
+            2,
+        ),
+        (
+            "en",
+            "[2] PrivateData is a family of large language models.\n"
+            "[4] Groundbreaking switching between private mode and silent mode.\n"
+            "[6] Supports 50+ languages and dialects.",
+            ["Cite [2] alone", "Cite [6]"],
+            2,
+        ),
+        ("en", "[2] Update your library.\n[4] A repo for other tasks.", [], 2),
+        (
+            "en",
+            "[2] Update: version 2.\n[4] Not a repository for training/finetuning.",
+            [],
+            2,
+        ),
+        ("en", "[2] A family of large language models.", [], 2),
         ("en", "[2] Compare Euclidean distances or dot products.", [], 2),
         ("ko", "[2] Compare Euclidean distances.\n[4] Compute dot products.", [], 2),
     ],
@@ -264,7 +286,7 @@ def test_feature_hints_stay_outside_untrusted_text(
     monkeypatch, lang, source, expected, max_features
 ):
     monkeypatch.setattr(client.secrets, "token_hex", lambda n: "boundary")
-    numbered = "[1] Example [88] PrivateData.\n" + source
+    numbered = "[1] Update: Example [88] PrivateData.\n" + source
     requests = []
 
     def handle(request):
@@ -374,3 +396,19 @@ def test_paper_hint_uses_only_the_actual_line_number(lang):
     assert "[2]" in task
     assert "[42]" not in task and "[3]" not in task and "SampleName" not in task
     assert client._task(lang, "[1] Background only.") != task
+
+
+def test_transfer_scales_are_bound_to_the_comparison_and_never_copy_source():
+    line = (
+        "[7] When pre-trained on large amounts of data and transferred to multiple "
+        "mid-sized or small image recognition benchmarks, SecretName uses fewer "
+        "computational resources to train compared to CNNs."
+    )
+    hint = client._compute_hint(line)
+    assert "SecretName" not in hint and "[7]" in hint
+    assert "중소 규모 이미지 인식 벤치마크" in hint and "대규모 데이터" in hint
+    other = line.replace("large amounts of data", "images").replace(
+        "mid-sized or small ", ""
+    )
+    hint = client._compute_hint(other + "\n[8] " + line[4:].split(",")[0])
+    assert "중소 규모" not in hint and "대규모 데이터" not in hint

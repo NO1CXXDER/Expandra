@@ -480,3 +480,29 @@ def test_cached_compute_claim_with_missing_baseline_is_hidden(db, monkeypatch):
         summary, "_generate", lambda *a: pytest.fail("unexpected request")
     )
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
+
+
+def test_repeated_training_tasks_only_hidden_in_display(db, monkeypatch):
+    set_lang("en")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    body = (
+        "Update: try our new project.\nA repository for training/finetuning small models.\n"
+        "Train new models from scratch."
+    )
+    purpose = {
+        "text": "A repository for training and fine-tuning small models.",
+        "evidence": [2],
+    }
+    repeated = {"text": "Training and fine-tuning", "evidence": [2]}
+    detail = {"text": "train new models from scratch", "evidence": [3]}
+    data = {"purpose": purpose, "features": [repeated, detail]}
+    monkeypatch.setattr(summary, "_generate", Mock(return_value=data))
+    out = render(db, body)
+    assert purpose["text"] in out and detail["text"] in out
+    assert repeated["text"] not in out
+    cached = json.loads(db[0].execute("SELECT body FROM summary").fetchone()[0])
+    assert cached["features"] == [repeated, detail]
+    assert render(db, body) == out.removeprefix(t("ui.result.working") + "\n")
+    summary._generate.assert_called_once()
+    assert not summary._repeats_purpose(purpose, {**repeated, "evidence": [3]}, "en")
+    assert not summary._repeats_purpose(purpose, {**repeated, "text": "tuning"}, "en")

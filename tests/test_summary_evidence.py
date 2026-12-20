@@ -485,3 +485,82 @@ def test_attention_omission_does_not_replace_exclusivity(feature):
     assert supported(
         "이 구조는 순환과 합성곱 없이 어텐션만 사용합니다.", lines, [1], "ko", feature
     )
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_transfer_preserves_pretraining_and_target_scales_separately(feature):
+    line = (
+        "When pre-trained on large amounts of data and transferred to multiple "
+        "mid-sized or small image recognition benchmarks, the model uses fewer "
+        "computational resources to train compared to state-of-the-art CNNs."
+    )
+    ending = "에 전이하면 최신 CNN보다 학습에 필요한 연산 자원이 적습니다."
+    for start in (
+        "대규모 데이터로 사전 학습한 후 다양한 이미지 인식 벤치마크",
+        "중소 규모 데이터로 사전 학습한 후 대규모 이미지 인식 벤치마크",
+        "사전 학습 후 중소 규모 이미지 인식 벤치마크",
+    ):
+        assert not supported(start + ending, [line], [1], "ko", feature)
+    for size in ("중소 규모", "중간 규모 또는 소규모", "중·소규모"):
+        start = f"대규모 데이터로 사전 학습한 후 {size} 이미지 인식 벤치마크"
+        assert supported(start + ending, [line], [1], "ko", feature)
+    other = line.replace("large amounts of data", "images").replace(
+        "multiple mid-sized or small ", ""
+    )
+    assert supported(
+        "이미지로 사전 학습 후 이미지 인식 벤치마크" + ending,
+        [other, line],
+        [1],
+        "ko",
+        feature,
+    )
+
+
+def test_repository_summary_prioritizes_its_training_purpose():
+    lines = [
+        "Update: use the new project instead.",
+        "The previous version is deprecated.",
+        "A repository for training/finetuning medium-sized models.",
+        "Train new models from scratch.",
+    ]
+    purpose = "A repository for training and fine-tuning medium-sized models."
+    assert not supported(lines[0], lines, [1], "en")
+    assert not supported(lines[0], lines, [1, 3], "en")
+    assert not supported(purpose, lines, [1, 2], "en")
+    assert supported(purpose, lines, [3], "en")
+    data = {
+        "purpose": {"text": purpose, "evidence": [3]},
+        "features": [{"text": lines[3], "evidence": [4]}],
+    }
+    assert verified(data, lines, "en")
+    assert supported(
+        "Update package metadata.", ["Update package metadata."], [1], "en"
+    )
+
+
+def test_promotional_model_description_needs_a_neutral_family_definition():
+    lines = [
+        "Delta is the latest generation of large language models.",
+        "Delta delivers groundbreaking advancements in reasoning.",
+        "It offers seamless switching between two modes.",
+    ]
+    fact = "Delta is a family of large language models."
+    assert not supported(lines[1], lines, [2], "en")
+    assert not supported("A family of models", lines, [1], "en")
+    assert not supported(fact, lines, [2], "en")
+    assert supported(fact, lines, [1], "en")
+    data = {
+        "purpose": {"text": fact, "evidence": [1]},
+        "features": [{"text": lines[2], "evidence": [3]}],
+    }
+    assert not verified(data, lines, "en")
+    data["features"][0]["text"] = "Switching between two modes"
+    assert verified(data, lines, "en")
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_language_count_includes_dialects_if_counted_together(feature):
+    lines = ["Support for 40+ languages and dialects.", "Support for 40+ languages."]
+    assert not supported(lines[1], lines, [1], "en", feature)
+    assert supported(lines[0], lines, [1], "en", feature)
+    assert supported(lines[1], lines, [2], "en", feature)

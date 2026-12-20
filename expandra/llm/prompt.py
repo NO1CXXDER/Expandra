@@ -65,3 +65,87 @@ def exclusive_hint(numbered, contribution):
                     " text에는 번호를 넣지 마세요. features는 빈 배열로 두세요."
                 )
     return ""
+
+
+# 전이 대상의 규모는 사전 학습 데이터 규모와 별개의 조건이다.
+LARGE_PRETRAIN = re.compile(
+    r"\bwhen pre[- ]?trained on (?:large amounts? of data|large[- ]scale data(?:sets?)?)\b",
+    re.I,
+)
+TRANSFER_SCALE = re.compile(
+    r"\btransferred to (?:multiple |several )?(?:mid|medium)[- ]sized (?:or|and) small "
+    r"image recognition benchmarks?\b",
+    re.I,
+)
+NOTICE = re.compile(r"^(?:update\b|news\b)|\bdeprecated\b", re.I)
+TRAINING_REPO = re.compile(
+    r"(?<!not a )\b(?:repository|repo) for training(?:\s*/\s*| and )fine[- ]?tuning\b",
+    re.I,
+)
+PROMOTION = re.compile(
+    r"\b(?:groundbreaking|revolutionary|unparalleled|industry[- ]leading|cutting[- ]edge|"
+    r"seamless(?:ly)? switch(?:ing)?|unmatched (?:performance|speed)|expertise in)\b",
+    re.I,
+)
+LANGUAGE_FAMILY = re.compile(
+    r"\b(?:family|generation|collection|series|suite|set) of (?:large language models|llms)\b",
+    re.I,
+)
+LANGUAGE_COUNT = re.compile(r"\b\d+\+? languages\b", re.I)
+DIALECT_COUNT = re.compile(r"\b\d+\+? languages (?:and|&) dialects\b", re.I)
+MODE_SWITCH = re.compile(r"\bswitching between\b.{1,100}\bmode\b", re.I)
+
+
+def purpose_source(lines):
+    """공지 뒤의 학습 용도와 홍보 문구가 섞인 모델군 정의를 구분한다."""
+    notice = False
+    for i, line in enumerate(lines):
+        if NOTICE.search(line):
+            notice = True
+        elif TRAINING_REPO.search(line):
+            if notice:
+                return "training", i
+            break
+    if any(PROMOTION.search(line) for line in lines):
+        for i, line in enumerate(lines):
+            if LANGUAGE_FAMILY.search(line):
+                return "family", i
+    return None
+
+
+def purpose_hint(numbered):
+    """경계 밖에는 실제 문장 번호와 미리 정한 지시만 추가한다."""
+    pairs = NUMBERED.findall(numbered)
+    lines = [line for _, line in pairs]
+    source = purpose_source(lines)
+    if not source:
+        return ""
+    kind, index = source
+    n = pairs[index][0]
+    if kind == "training":
+        return (
+            f"\nEnd of document. Cite only [{n}] for purpose. Start with 'A repository for' "
+            "and use 'training and fine-tuning'. Keep the target model size if stated. "
+            "Omit superlatives, update notices and other projects. "
+            "For features, cite concrete training options."
+        )
+    hint = (
+        f"\nEnd of document. Cite [{n}] alone for purpose. Start with the model name "
+        "and finish with 'is a family of large language models.' "
+        "Omit praise, recency and rankings in all fields."
+    )
+    for number, item in pairs:
+        if MODE_SWITCH.search(item):
+            hint += (
+                f" Cite [{number}] for mode switching. Start the phrase with 'switching between'."
+                " Leave out the word 'seamless'."
+            )
+            break
+    for number, item in pairs:
+        if DIALECT_COUNT.search(item):
+            hint += (
+                f" Cite [{number}] for the exact count. "
+                "Keep the complete phrase 'languages and dialects'."
+            )
+            break
+    return hint

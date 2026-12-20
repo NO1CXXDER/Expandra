@@ -85,9 +85,16 @@ def _compute_hint(numbered):
             )
         task += f" features는 [{number[1]}]만 인용하여 연산 자원 비교를 번역하세요."
         if PRETRAIN_TRANSFER.search(line) and re.search(r"\bto train\b", line, re.I):
+            data = "대규모 데이터" if prompt.LARGE_PRETRAIN.search(line) else "…"
+            target = "…"
+            if prompt.TRANSFER_SCALE.search(line):
+                target = "중소 규모 이미지 인식 벤치마크"
+                task += " 전이 대상의 규모를 유지하고 벤치마크 이름은 나열하지 마세요."
+                if method and method[1] != number[1]:
+                    task += " purpose는 ‘…을 적용해 …합니다.’로 끝내고 결과 평가는 생략하세요."
             task += (
                 " 원문의 학습 데이터와 전이 과제를 넣어 다음 형식을 완성하세요."
-                f" ‘…로 사전 학습한 후 …에 전이하면 {baseline}보다 학습에 필요한 연산 자원이 적습니다.’"
+                f" ‘{data}로 사전 학습한 후 {target}에 전이하면 {baseline}보다 학습에 필요한 연산 자원이 적습니다.’"
             )
         else:
             task += f" 비교 기준을 ‘{baseline}보다’로 명시하세요."
@@ -237,7 +244,13 @@ def _task(lang, numbered):
             f" For the only feature state what the model can do in [{capability[1]}]."
             f" Cite [{capability[1]}] alone. Never merge these facts into a training goal."
         )
-    if MODEL_FAMILY.search(numbered):
+    if (
+        lang == "en"
+        and prompt.LANGUAGE_FAMILY.search(numbered)
+        and prompt.PROMOTION.search(numbered)
+    ):
+        task += " Preserve the name and the type of the model family."
+    elif MODEL_FAMILY.search(numbered):
         task += (
             " 여러 모델을 통칭할 때는 ‘모델군’이라고 쓰세요."
             if lang == "ko"
@@ -352,7 +365,7 @@ def request(client, lang, numbered):
     content = f"{task}{hint}\n{fence}\n{document}\n{fence}"
     features = []
     if lang == "en":
-        content += prompt.component_hint(numbered)
+        content += prompt.purpose_hint(numbered) or prompt.component_hint(numbered)
     elif not hint:
         if usage := _usage_hint(numbered):
             content += usage

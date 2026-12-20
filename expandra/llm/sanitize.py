@@ -237,6 +237,15 @@ _KO_LESS_COMPUTE = re.compile(
     rf"(?:더\s*)?(?:적은|낮은|줄어든)\s*{_KO_COMPUTE}"
     rf"|{_KO_COMPUTE}.{{0,12}}(?:적[은게다습]|낮[은게다습]|절감|줄|감소)"
 )
+# 중소 규모는 전이 대상의 수식어다. 학습 데이터나 기준 모델의 크기로 대체할 수 없다.
+_KO_LARGE_PRETRAIN = re.compile(
+    r"(?:대규모|대량|방대한)\s*(?:의\s*)?(?:데이터|자료).{0,16}사전\s*학습"
+)
+_KO_TRANSFER_SCALE = re.compile(
+    r"(?:중소(?:형|\s*규모)|중[·ㆍ/]소(?:형|\s*규모)|"
+    r"(?:중간|중형|중)\s*(?:규모|크기)?\s*(?:또는|및|와|과|,|·|혹은|이나|나)\s*소(?:규모|형))"
+    r"(?:의)?\s*이미지\s*인식\s*벤치마크"
+)
 _KO_CNN_BASELINE = re.compile(
     r"(?:(?P<best>최신|최고\s*(?:수준|성능)(?:의)?|SOTA)\s*)?"
     r"(?:합성곱\s*(?:신경망|네트워크)|\bCNNs?)\s*(?:모델\s*)?"
@@ -356,6 +365,14 @@ def _lost_comparison(text, cited):
                     return True
                 if PRETRAIN_TRANSFER.search(line) and not re.search(
                     r"사전\s*학습.*(?:전이|이전|옮)", text
+                ):
+                    return True
+                if prompt.LARGE_PRETRAIN.search(line) and not _KO_LARGE_PRETRAIN.search(
+                    text
+                ):
+                    return True
+                if prompt.TRANSFER_SCALE.search(line) and not _KO_TRANSFER_SCALE.search(
+                    text
                 ):
                     return True
         # fewer, less에 대응하는 '더 적은'을 증가 표현 검사에서만 제외한다.
@@ -638,11 +655,38 @@ def _supported(text, cited):
     return not any(p.search(text) and not p.search(evidence) for p in _REQUIRES_MENTION)
 
 
+def _bad_english_style(text, cited, source, refs, *, purpose):
+    """용도의 근거와 언어·방언의 합산 범위를 보존한다."""
+    if (
+        prompt.LANGUAGE_COUNT.search(text)
+        and not prompt.DIALECT_COUNT.search(text)
+        and any(prompt.DIALECT_COUNT.search(line) for line in cited)
+    ):
+        return True
+    if source is None:
+        return False
+    kind, index = source
+    if kind == "family" and prompt.PROMOTION.search(text):
+        return True
+    if not purpose:
+        return False
+    if index + 1 not in refs:
+        return True
+    if kind == "family":
+        return not prompt.LANGUAGE_FAMILY.search(text)
+    return (
+        bool(prompt.NOTICE.search(text))
+        or not re.search(r"\btrain(?:ing)?\b", text, re.I)
+        or not _FINE_TUNING.search(text)
+    )
+
+
 def verified(data, lines, lang):
     if not isinstance(data, dict) or set(data) != {"purpose", "features"}:
         return False
     if not isinstance(data["features"], list) or len(data["features"]) > MAX_FEATURES:
         return False
+    source = prompt.purpose_source(lines) if lang == "en" else None
     for i, claim in enumerate([data["purpose"], *data["features"]]):
         if not isinstance(claim, dict) or set(claim) != {"text", "evidence"}:
             return False
@@ -667,6 +711,10 @@ def verified(data, lines, lang):
             return False
         cited = [lines[n - 1] for n in refs]
         if not all(safe_excerpt(line) for line in cited):
+            return False
+        if lang == "en" and _bad_english_style(
+            text.strip(), cited, source, refs, purpose=i == 0
+        ):
             return False
         if lang == "ko" and _bad_korean_translation(text.strip(), cited):
             return False
