@@ -2,6 +2,7 @@
 
 import pytest
 
+from expandra.llm import client
 from expandra.llm.sanitize import verified
 
 
@@ -185,3 +186,51 @@ def test_preserve_source_script_and_research_reference():
     assert supported("최신 연구 기반", lines, [2], "ko", feature=True)
     assert not supported("параметр 메모리", ["Parametric memory."], [1], "ko")
     assert supported("Москва 데이터", ["Data from Москва."], [1], "ko")
+
+
+def test_pretraining_does_not_establish_fine_tuned_results():
+    lines = [
+        "We introduce a language representation model called BERT.",
+        "BERT pre-trains deep bidirectional representations from unlabeled text.",
+        "It can be fine-tuned with one additional output layer to create "
+        "state-of-the-art models for tasks like question answering.",
+    ]
+    text = (
+        "BERT pre-trains deep bidirectional representations from unlabeled text "
+        "to create state-of-the-art models for tasks like question answering."
+    )
+    assert not supported(text, lines, [1, 2, 3], "en")
+    assert not supported(text, lines, [1, 2], "en")
+    assert supported(lines[1], lines, [1, 2], "en")
+    assert supported(lines[2], lines, [3], "en")
+
+
+@pytest.mark.parametrize(
+    ("text", "lang"),
+    [
+        ("Creates state of the art models.", "en"),
+        ("Yields SOTA performance without fine-tuning.", "en"),
+        ("미세 조정 없이 최고 수준의 모델을 만듭니다.", "ko"),
+    ],
+)
+def test_features_preserve_tuning_conditions(text, lang):
+    source = "With fine-tuning, the model achieves state-of-the-art performance."
+    assert not supported(text, [source], [1], lang, feature=True)
+
+
+def test_component_needs_its_own_reference():
+    lines = [
+        "Bidirectional Encoder Representations.",
+        "Learns bidirectional representations.",
+    ]
+    assert not supported("Bidirectional encoder", lines, [2], "en", feature=True)
+    assert supported("Bidirectional encoder", lines, [1], "en", feature=True)
+    assert not supported("디코더", lines, [1], "ko", feature=True)
+
+
+def test_tuning_hint_does_not_copy_the_source():
+    text = "[1] UntrustedName can be fine-tuned for an additional task."
+    task = client._task("en", text)
+    assert "UntrustedName" not in task
+    assert "fine-tuning" in task
+    assert "fine-tuning" not in client._task("en", "[1] A base model.")

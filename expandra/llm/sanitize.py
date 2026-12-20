@@ -9,6 +9,7 @@ from markdown_it import MarkdownIt
 
 from expandra.guide.extract import clean, section_name
 from expandra.llm.client import (
+    CONDITIONAL_TUNING,
     FEATURE_LIMIT,
     MAX_FEATURES,
     MAX_REFERENCES,
@@ -142,6 +143,8 @@ _REQUIRES_MENTION = tuple(
         r"\bknowledge\b|지식",
         r"\bpre[- ]?process\w*\b|전처리",
         r"\b(?:sequences?|seq2seq)\b|시퀀스",
+        r"\bencoders?\b|인코더|부호화기",
+        r"\bdecoders?\b|디코더|복호화기",
         r"\b(?:inference|reasoning)\b|추론",
         r"\b(?:translat\w*|nmt)\b|번역",
         r"\b(?:convolution(?:s|al)?|cnns?)\b|합성곱|컨볼루션",
@@ -159,8 +162,10 @@ _META_PURPOSE = re.compile(
     re.I,
 )
 _FINE_TUNING = re.compile(r"\bfine[- ]?tun\w*|미세\s*조정|파인\s*튜닝", re.I)
-_CONDITIONAL_TUNING = re.compile(
-    r"\b(?:when|if|after) fine[- ]?tuned\b|미세\s*조정(?:하면|한 후|할 때)", re.I
+_NO_TUNING = re.compile(
+    r"\b(?:without|no|does not require) (?:any )?fine[- ]?tuning\b"
+    r"|(?:미세\s*조정|파인\s*튜닝)\s*없이",
+    re.I,
 )
 _EFFECTIVE = re.compile(r"\beffective\b|효과적|효과가", re.I)
 _MODE = re.compile(r"\bmodes?\b|모드", re.I)
@@ -183,7 +188,7 @@ _SINGLE = re.compile(
 # 한 문장에서 여러 실험을 나열하는 경우 해당 비교 절의 모델 크기만 보존한다.
 _SIZE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?[bm](?![a-z0-9])", re.I)
 _BEST_RESULT = re.compile(
-    r"\bstate[- ]of[- ]the[- ]art (?:results?|performance)\b|최고\s*(?:성능|성과)", re.I
+    r"\b(?:state[- ]of[- ]the[- ]art|sota)\b|최고\s*(?:수준|성능|성과)", re.I
 )
 _PREFERENCE = re.compile(r"\bover\s+(?!\d)", re.I)
 _MERGED_PREFERENCES = re.compile(r"(?:\band|&)\s+[\w-]+\s+over\s+(?!\d)", re.I)
@@ -394,13 +399,16 @@ def _lost_condition(text, cited):
                 capability.search(line) for line in cited
             ):
                 return True
+    # 사전 학습 방식과 미세 조정으로 얻는 결과를 한 주장으로 합치지 않는다.
+    if _BEST_RESULT.search(text) and not any(_BEST_RESULT.search(s) for s in cited):
+        return True
+    if (
+        (_EFFECTIVE.search(text) or _BEST_RESULT.search(text))
+        and (not _FINE_TUNING.search(text) or _NO_TUNING.search(text))
+        and any(CONDITIONAL_TUNING.search(s) for s in cited)
+    ):
+        return True
     for line in cited:
-        if (
-            (_EFFECTIVE.search(text) or _BEST_RESULT.search(text))
-            and _CONDITIONAL_TUNING.search(line)
-            and not _FINE_TUNING.search(text)
-        ):
-            return True
         if (
             _COMPARISON.search(text)
             and _COMPARISON.search(line)

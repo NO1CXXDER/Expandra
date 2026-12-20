@@ -10,6 +10,11 @@ PURPOSE_LIMIT = 200
 FEATURE_LIMIT = 120
 MAX_FEATURES = 5
 MAX_REFERENCES = 5
+CONDITIONAL_TUNING = re.compile(
+    r"\b(?:(?:when|if|after) (?:being )?|(?:can|may|must) be )fine[- ]?tuned\b"
+    r"|\b(?:after|with|by) fine[- ]?tuning\b|미세\s*조정(?:하면|한 후|할 때|하여|해서)",
+    re.I,
+)
 MODEL_FAMILY = re.compile(
     r"\b(?:family|collection|generation|series|suite|set) of (?:[\w-]+ ){0,4}(?:models|llms)\b"
     r"|\bmodel (?:family|series)\b|모델(?:군|\s*제품군|\s*시리즈)",
@@ -149,6 +154,12 @@ def _task(lang, numbered):
         )
     elif lang == "ko" and (definition := _DEFINITION.search(numbered)):
         task += f" 용도는 [{definition[1]}]의 정의나 사용 목적을 우선 확인하세요."
+    if lang == "en" and CONDITIONAL_TUNING.search(numbered):
+        task += (
+            " Describe the base model and its training method only."
+            " Omit downstream tasks and results that require fine-tuning."
+            " For features, quote an input or component verbatim from its own cited sentence."
+        )
     if MODEL_FAMILY.search(numbered):
         task += (
             " 여러 모델을 통칭할 때는 ‘모델군’이라고 쓰세요."
