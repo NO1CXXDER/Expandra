@@ -219,12 +219,23 @@ def _task(lang, numbered):
     contribution = _CONTRIBUTION.search(numbered)
     if contribution:
         number = contribution[1]
-        task += (
-            f" purpose에는 [{number}]에 나온 방법의 실제 이름과 작동 원리만 쓰세요. "
-            "다른 문장의 응용 분야나 효과를 덧붙이지 마세요."
-            if lang == "ko"
-            else f" For purpose, look first at the proposed method in [{number}]."
-        )
+        if detail := prompt.memory_model_ref(numbered, number):
+            task += (
+                f" purpose의 evidence에 [{number}]와 [{detail}] 두 번호를 모두 넣으세요. "
+                f"[{number}]의 메모리 결합 방식과 [{detail}]의 매개변수 메모리를 구현한 "
+                "모델을 함께 설명하세요. 방법 이름과 작동 원리만 한 문장으로 쓰세요."
+                " 효과나 성능에 관한 주장은 덧붙이지 마세요."
+                if lang == "ko"
+                else f" Cite both [{number}] and [{detail}] for purpose. Describe the memory "
+                "combination and the model used as parametric memory in one sentence."
+            )
+        else:
+            task += (
+                f" purpose에는 [{number}]에 나온 방법의 실제 이름과 작동 원리만 쓰세요. "
+                "다른 문장의 응용 분야나 효과를 덧붙이지 마세요."
+                if lang == "ko"
+                else f" For purpose, look first at the proposed method in [{number}]."
+            )
     elif lang == "ko" and (definition := _DEFINITION.search(numbered)):
         task += f" 용도는 [{definition[1]}]의 정의나 사용 목적을 우선 확인하세요."
     if lang == "en" and CONDITIONAL_TUNING.search(numbered):

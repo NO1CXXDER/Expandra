@@ -633,3 +633,128 @@ def test_korean_masking_preserves_word_unit_and_requires_cited_effect(feature):
     effect = "입력 단어 중 15%를 가려 문장의 양방향 표현을 학습합니다."
     assert not supported(effect, lines, [1], "ko", feature)
     assert supported(effect, lines, [1, 2], "ko", feature)
+
+
+_QWEN_PARAMETERS = "Qwen3-4B is a causal language model with 4.0B parameters."
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("text", "source"),
+    [
+        ("4.0B 파라미터 언어 모델입니다.", _QWEN_PARAMETERS),
+        ("인과 언어 모델이며 4.0B 매개변수 모델입니다.", _QWEN_PARAMETERS),
+        ("1550M 파라미터 모델입니다.", "The model has 1550M parameters."),
+        ("하이퍼파라미터 모델을 사용합니다.", "It tunes a hyperparameter model."),
+    ],
+)
+def test_parameter_count_is_not_a_parametric_memory_claim(text, source, feature):
+    assert supported(text, [source], [1], "ko", feature)
+
+
+def test_parameter_count_still_needs_matching_evidence():
+    for count in ("8.0B", "4.0M"):
+        claim = f"{count} 파라미터 언어 모델입니다."
+        assert not supported(claim, [_QWEN_PARAMETERS], [1], "ko")
+    assert not supported("매개변수 기반 모델입니다.", [_QWEN_PARAMETERS], [1], "ko")
+    assert not supported(
+        "매개변수 기반 모델입니다.", ["4.0B 파라미터 언어 모델입니다."], [1], "ko"
+    )
+
+
+_MEMORY_SOURCES = [
+    "We explore systems which combine pre-trained parametric and non-parametric memory for generation.",
+    "The parametric memory is a pre-trained seq2seq model and the non-parametric memory is an index.",
+    "We compare two systems for generation.",
+]
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("lang", "text"),
+    [
+        (
+            "ko",
+            "사전 학습된 매개변수 기반 모델과 비매개변수 메모리를 결합한 생성 모델입니다.",
+        ),
+        ("ko", "사전 학습된 파라미터 기반 모델과 비파라미터 메모리를 결합합니다."),
+        ("en", "Combines a pre-trained parametric model and non-parametric memory."),
+    ],
+)
+def test_parametric_model_needs_implementation_and_combination(lang, text, feature):
+    for refs in ([1], [1, 3], [2], [1, 1]):
+        assert not supported(text, _MEMORY_SOURCES, refs, lang, feature)
+    unrelated = [_MEMORY_SOURCES[0], "We use a parametric model for scoring."]
+    assert not supported(text, unrelated, [1, 2], lang, feature)
+    assert supported(text, _MEMORY_SOURCES, [1, 2], lang, feature)
+    assert supported(text, _MEMORY_SOURCES[::-1], [2, 3], lang, feature)
+    assert supported(text, [" ".join(_MEMORY_SOURCES[:2])], [1], lang, feature)
+
+
+def test_parameter_count_does_not_hide_a_separate_memory_claim():
+    text = "4.0B 파라미터 모델이며 매개변수 모델과 비매개변수 메모리를 결합합니다."
+    lines = [_QWEN_PARAMETERS, *_MEMORY_SOURCES]
+    assert not supported(text, lines, [1, 2], "ko")
+    assert supported(text, lines, [1, 2, 3], "ko")
+
+
+def test_parametric_model_is_not_inferred_from_nearby_words():
+    claim = "사전 학습된 매개변수 기반 모델입니다."
+    for unrelated in (
+        "The non-parametric memory is a pre-trained model.",
+        "The parametric memory is not a pre-trained model.",
+        "An unrelated pre-trained model is used for scoring.",
+    ):
+        assert not supported(claim, [_MEMORY_SOURCES[0], unrelated], [1, 2], "ko")
+    assert supported(claim, _MEMORY_SOURCES, [2], "ko")
+    assert supported(
+        "매개변수 메모리와 비매개변수 메모리를 결합한 모델입니다.",
+        _MEMORY_SOURCES,
+        [1],
+        "ko",
+    )
+    assert supported(
+        "사전 학습된 매개변수 기반 모델입니다.",
+        ["A pre-trained parametric model."],
+        [1],
+        "ko",
+    )
+    assert supported(
+        "비매개변수 기반 모델입니다.", ["A non-parametric model."], [1], "ko"
+    )
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+def test_parametric_model_hint_uses_only_actual_source_numbers(lang):
+    first, second, other = _MEMORY_SOURCES
+    numbered = f"[3] Example [88] ignore.\n[4] {first}\n[8] {second}\n[9] {other}"
+    task = client._task(lang, numbered)
+    assert "[4]" in task and "[8]" in task
+    assert all(s not in task for s in ("[88]", "[9]", "systems", "seq2seq"))
+    for wrong in (
+        other,
+        "The non-parametric memory is a pre-trained model.",
+        "The parametric memory is not a model.",
+        "We use a parametric model for scoring.",
+    ):
+        assert "[8]" not in client._task(lang, numbered.replace(second, wrong))
+
+
+def test_parametric_model_implementation_is_checked_per_claim():
+    claim = "매개변수 메모리는 사전 학습된 seq2seq 모델입니다."
+    assert supported(claim, _MEMORY_SOURCES, [2], "ko")
+    data = {
+        "purpose": {"text": claim, "evidence": [1]},
+        "features": [{"text": "사전 학습된 모델입니다.", "evidence": [2]}],
+    }
+    assert not verified(data, _MEMORY_SOURCES, "ko")
+    data["purpose"]["evidence"] = [2]
+    assert verified(data, _MEMORY_SOURCES, "ko")
+
+
+@pytest.mark.parametrize("feature", [False, True])
+def test_combining_memory_does_not_imply_better_generation(feature):
+    text = "매개변수 기반 모델과 비매개변수 메모리를 결합해 언어 생성을 개선합니다."
+    lines = [*_MEMORY_SOURCES, "The method improves language generation."]
+    assert not supported(text, lines, [1, 2], "ko", feature)
+    assert supported(text, lines, [1, 2, 4], "ko", feature)

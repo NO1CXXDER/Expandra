@@ -28,6 +28,25 @@ PASSAGE_ALTERNATIVES = re.compile(
     r"[^.;]{0,90}\b(?:other|second) (?:can|may) use different passages? per token\b",
     re.I,
 )
+# 메모리 두 종류를 결합한다는 설명과 그중 하나를 모델로 구현한다는 설명은 별개다.
+MEMORY_COMBINATION = re.compile(
+    r"(?<!not )\bcombin(?:e[sd]?|ing) (?:a )?(?:pre[- ]?trained )?parametric "
+    r"(?:(?:memory|model) )?(?:and|with) (?:a )?non[- ]?parametric memory\b"
+    r"|(?<!비)(?<!비 )(?:매개변수|파라미터).{0,30}비\s*(?:매개변수|파라미터)"
+    r"\s*(?:기반\s*)?메모리.{0,20}(?:결합|조합)",
+    re.I,
+)
+# 모델 크기(4.0B 파라미터 모델 등)와 하이퍼파라미터는 메모리 구현 근거가 아니다.
+_PARAMETER_COUNT_OR_HYPER = re.compile(
+    r"(?:\d[kmb]?|하이퍼)\s*(?:매개변수|파라미터)(?=\s*(?:언어\s*)?모델)", re.I
+)
+_PARAMETRIC_MODEL = re.compile(
+    r"(?<!non[- ])\bparametric (?P<en_memory>memory (?:is|uses) (?:an? )?)?"
+    r"(?:pre[- ]?trained )?(?:(?:seq2seq|sequence-to-sequence|language) )?models?\b"
+    r"|(?<!비)(?<!비 )(?:매개변수|파라미터)\s*(?:기반의?\s*)?"
+    r"(?P<ko_memory>메모리(?:는|가|로)\s*(?:사전\s*학습된\s*)?(?:seq2seq\s*)?)?(?:언어\s*)?모델",
+    re.I,
+)
 EXCLUSIVE_BASIS = re.compile(
     r"(?<!not )\b(?:based|rel(?:y|ies|ying)) (?:solely|exclusively|only) on\b", re.I
 )
@@ -88,6 +107,32 @@ def component_hint(numbered):
                 "Cite only the number of the line containing that component."
             )
     return ""
+
+
+def _parametric_models(line):
+    return _PARAMETRIC_MODEL.finditer(_PARAMETER_COUNT_OR_HYPER.sub(" ", line))
+
+
+def has_parametric_model(line):
+    return any(_parametric_models(line))
+
+
+def implements_memory(line):
+    """다른 용도의 매개변수 모델을 메모리의 구현 근거로 쓰지 않는다."""
+    return any(
+        match["en_memory"] or match["ko_memory"] or MEMORY_COMBINATION.search(line)
+        for match in _parametric_models(line)
+    )
+
+
+def memory_model_ref(numbered, contribution):
+    """결합 방식을 소개한 직후 구현을 명시한 경우에만 두 번째 근거를 안내한다."""
+    lines = NUMBERED.findall(numbered)
+    for (number, line), (ref, detail) in zip(lines, lines[1:]):
+        if number == contribution and MEMORY_COMBINATION.search(line):
+            if not has_parametric_model(line) and implements_memory(detail):
+                return ref
+    return None
 
 
 def exclusive_hint(numbered, contribution):
