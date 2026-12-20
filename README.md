@@ -49,6 +49,8 @@ GitHub 인증은 선택 사항입니다. 필요한 경우 `EXPANDRA_GITHUB_TOKEN
 
 `show`에서 새 요약이 필요할 때만 `127.0.0.1`에서 서버를 실행합니다. 모델이 없거나 검증에 실패하면 가능한 경우 원문을 발췌해 보여 줍니다. 자동 검사는 사실의 정확성을 보장하지 않으므로 인용된 원문을 확인하세요. 모델에는 Expandra의 [MIT 라이선스](LICENSE)와 별개로 해당 모델의 라이선스가 적용됩니다.
 
+원문 대조에 실패한 요약은 같은 언어와 입력으로 다시 열어도 자동으로 생성되지 않습니다. `expandra --lang en show 7 --retry-summary`로 영어 요약을 한 번 다시 시도할 수 있습니다. `7`은 목록의 기술 ID로 바꾸세요. 검증을 통과한 요약은 그대로 사용합니다.
+
 ## 개발
 
 저장소를 복제한 후 [협업 문서](docs/COLLABORATION.md)를 참고하세요. 개발 기준은 Python 3.14입니다.
@@ -111,6 +113,8 @@ GitHub authentication is optional. Supply a token only through the `EXPANDRA_GIT
 Download `llama-server` from the [official llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) and `Qwen3-4B-Q4_K_M.gguf` from [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF). Register both paths in `expandra init`. Expandra checks the model filename, size and SHA-256 against its [model catalog](expandra/data/models.json).
 
 When a new summary is needed, `show` starts a local server on `127.0.0.1`. If the model is unavailable or validation fails, Expandra shows source excerpts when available. Check the cited text for factual accuracy. Each model has its own license separate from Expandra's [MIT license](LICENSE).
+
+If a summary fails verification, opening the same input in the same language reuses the failure status. Run `expandra --lang en show 7 --retry-summary` to retry once in English. Replace `7` with the technology ID from your results. Valid cached summaries are reused.
 
 ### Development
 

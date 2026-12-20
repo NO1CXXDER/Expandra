@@ -12,6 +12,8 @@ from expandra.common.text import for_terminal
 from expandra.common.timeutil import parse_utc
 from expandra.guide.extract import SECTIONS, clean, extract
 from expandra.i18n import SOURCE_NAMES, t
+from expandra.monitor.screen import local_time as collection_time
+from expandra.monitor.watch import limit_error, split_errors
 from expandra.refine.merge import current_tech_id, declared_links, official_url
 from expandra.trend.change import Status
 
@@ -60,10 +62,38 @@ def local_time(stamp):
     )
 
 
-def problems(conn):
+def _problem_parts(source, count, error, last, resume):
+    """수집과 지표 갱신을 구분하고 내부 오류 문구는 화면에 보내지 않는다."""
+    name = SOURCE_NAMES[source]
+    search, refresh, refresh_limit = split_errors(
+        source, error if isinstance(error, str) else ""
+    )
+    limited = limit_error(source, "") in (search or "")
+    if not search and (refresh or refresh_limit):
+        yield t("ui.result.refresh_incomplete", source=name)
+    elif type(count) is int and count >= 0:
+        # counts의 키는 검색이 끝났다는 뜻이다. 저장 건수가 0일 수도 있다.
+        yield t("ui.result.partial", source=name, count=count)
+    elif limited:
+        yield t("ui.result.deferred", source=name)
+    else:
+        yield t("ui.result.failed", source=name, last=local_time(last))
+
+    if limited or refresh_limit:
+        yield t("ui.result.rate_limit")
+        if resume:
+            yield t("ui.result.resume", time=collection_time(resume, round_up=True))
+
+
+def problems(conn, width=None):
     # 최근 실행에서 생략된 출처는 그 출처의 마지막 시도까지 거슬러 올라간다.
     remaining = set(SOURCES)
-    states = dict(conn.execute("SELECT source,last_success_at FROM source_state"))
+    states = {
+        source: (last, resume)
+        for source, last, resume in conn.execute(
+            "SELECT source,last_success_at,resume_at FROM source_state"
+        )
+    }
     for counts, errors in conn.execute(
         "SELECT counts,errors FROM sync_run WHERE status!='running' ORDER BY id DESC"
     ):
@@ -75,11 +105,11 @@ def problems(conn):
             continue
         for source in SOURCES:
             if source in remaining and source in failed:
-                yield t(
-                    "ui.result.failed",
-                    source=SOURCE_NAMES[source],
-                    last=local_time(states.get(source)),
+                last, resume = states.get(source, (None, None))
+                parts = _problem_parts(
+                    source, saved.get(source), failed[source], last, resume
                 )
+                yield grouped(parts, " · ", width, "")
         remaining.difference_update(saved, failed)
         if not remaining:
             break
@@ -137,9 +167,9 @@ def trends(conn, limit):
 
     rows = rank(conn, limit)
     typer.echo(t("ui.result.top", count=len(rows)))
-    for message in problems(conn):
-        typer.echo(message)
     width = output_width()
+    for message in problems(conn, width):
+        typer.echo(message)
     if not rows:
         stored = conn.execute("SELECT 1 FROM tech LIMIT 1").fetchone()
         hint = t("ui.result.no_match" if stored else "ui.result.empty")
@@ -264,7 +294,7 @@ def source_lines(item, confirmed):
                 yield "    └────"
 
 
-def show(conn, tech_id):
+def show(conn, tech_id, *, retry_summary=False):
     conn.execute("SAVEPOINT expandra_show")
     try:
         key = current_tech_id(conn, tech_id) if 0 < tech_id < 2**63 else None
@@ -293,4 +323,11 @@ def show(conn, tech_id):
     for item in items:
         for message in source_lines(item, confirmed):
             typer.echo(message)
-    summarize(conn, key, items, lambda msg: typer.echo(text(msg)), prepared=prepared)
+    summarize(
+        conn,
+        key,
+        items,
+        lambda msg: typer.echo(text(msg)),
+        prepared=prepared,
+        retry=retry_summary,
+    )
