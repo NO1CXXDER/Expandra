@@ -69,7 +69,13 @@ def _check_lang(value: str | None) -> str | None:
 
 
 def _interactive() -> bool:
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    # 콘솔 없이 시작하면 표준 스트림이 없거나 터미널 여부를 확인할 수 없다.
+    if sys.stdin is None or sys.stdout is None:
+        return False
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (OSError, ValueError):
+        return False
 
 
 def create_app() -> typer.Typer:
@@ -96,7 +102,7 @@ def create_app() -> typer.Typer:
                 from expandra.cli.menu import run_menu
 
                 run_menu(ctx)
-            else:
+            elif sys.stdout is not None and not getattr(sys.stdout, "closed", False):
                 typer.echo(ctx.get_help())
             raise typer.Exit(0)
 

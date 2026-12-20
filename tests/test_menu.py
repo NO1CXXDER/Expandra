@@ -1,6 +1,8 @@
 """협업 문서 §4.6. 메뉴와 기존 명령이 같은 설정과 오프라인 DB를 쓴다."""
 
+import sys
 from contextlib import closing
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -47,6 +49,41 @@ def test_redirected_help(monkeypatch, stdin, stdout):
     result = run(monkeypatch, [], stdin=stdin, stdout=stdout)
     assert result.exit_code == 0 and "--help" in result.output
     assert "Enter" not in result.output and not db_path().exists()
+
+
+@pytest.mark.parametrize("target", ["stdin", "stdout", "both"])
+@pytest.mark.parametrize("state", ["missing", "closed"])
+def test_main_without_console(monkeypatch, capsys, target, state):
+    # CliRunner는 표준 스트림을 교체하므로 실제 진입점에서 확인한다.
+    stdin, stdout = StringIO(), StringIO()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "argv", ["expandra"])
+        if target == "stdout":
+            patch.setattr(stdin, "isatty", lambda: True)
+        for name, stream in (("stdin", stdin), ("stdout", stdout)):
+            if target in (name, "both"):
+                if state == "closed":
+                    stream.close()
+                else:
+                    stream = None
+            patch.setattr(sys, name, stream)
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+    assert exc.value.code == 0
+    assert not capsys.readouterr().err and not db_path().exists()
+    if target == "stdin":
+        assert "--help" in stdout.getvalue()
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError])
+def test_terminal_probe_error_falls_back_to_help(monkeypatch, capsys, error):
+    monkeypatch.setattr(sys, "argv", ["expandra"])
+    monkeypatch.setattr(sys, "stdin", Mock(isatty=Mock(side_effect=error)))
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    captured = capsys.readouterr()
+    assert exc.value.code == 0 and "--help" in captured.out
+    assert not captured.err and not db_path().exists()
 
 
 def test_direct_commands_and_help_never_read_menu_keys(monkeypatch):
@@ -114,6 +151,16 @@ def test_sync_interrupt_returns_to_menu_but_direct_command_returns_130(monkeypat
     result = run(monkeypatch, [UP, UP, "\r", "q"])
     assert result.exit_code == 0 and "수집을 멈췄습니다" in result.output
     assert run(monkeypatch, [], args=["sync"]).exit_code == 130
+
+
+def test_failed_sync_returns_to_menu_but_direct_command_returns_2(
+    monkeypatch, tmp_path
+):
+    # 빈 저장본 폴더에서 네 출처가 모두 실패한다.
+    monkeypatch.setenv("EXPANDRA_FIXTURE_DIR", str(tmp_path))
+    result = run(monkeypatch, [UP, UP, "\r", "q"])
+    assert result.exit_code == 0 and "수집하지 못했습니다" in result.output
+    assert run(monkeypatch, [], args=["sync"]).exit_code == 2
 
 
 def test_cancel_init_restores_language(monkeypatch):
