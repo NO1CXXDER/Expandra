@@ -463,6 +463,31 @@ def test_unsupported_cached_claim_falls_back_without_inference(
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), *sentences([raw])]
 
 
+def test_parametric_model_revalidates_cached_evidence_without_calling_llm(
+    db, monkeypatch
+):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    source = (
+        "We combine pre-trained parametric and non-parametric memory for generation.\n"
+        "The parametric memory is a pre-trained seq2seq model."
+    )
+    assert t("ui.result.verified") in render(db, source)
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    claim = "사전 학습된 매개변수 기반 모델과 비매개변수 메모리를 결합합니다."
+    for refs in ([1], [1, 2]):
+        data = {"purpose": {"text": claim, "evidence": refs}, "features": []}
+        with db[0]:
+            db[0].execute("UPDATE summary SET body=?", (json.dumps(data),))
+        out = render(db, source)
+        if refs == [1]:
+            assert t("ui.result.rejected") in out and claim not in out
+        else:
+            assert t("ui.result.verified") in out and claim + " [1] [2]" in out
+
+
 def test_cached_compute_claim_with_missing_baseline_is_hidden(db, monkeypatch):
     set_lang("ko")
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")

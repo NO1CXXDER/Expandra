@@ -222,7 +222,8 @@ _SPEED_GAIN = re.compile(
     r"\bspeed(?:s|ing)? up\b|\bspeedup\b|\bspeed improv\w*\b|속도\s*(?:개선|향상)", re.I
 )
 _GAIN = re.compile(
-    r"\b(?:improv|enhanc|increas|boost)\w*\b|(?:향상|개선)된\s*(?:효율|성능|정확도)|(?:효율성?|성능|능력|정확도)[을를이가는]?\s*(?:높|개선|향상)",
+    r"\b(?:improv|enhanc|increas|boost)\w*\b|(?:향상|개선)된\s*(?:효율|성능|정확도)"
+    r"|(?:효율성?|성능|능력|정확도|언어\s*생성)[을를이가는]?\s*(?:높|개선|향상)",
     re.I,
 )
 _MEMORY_SAVING = re.compile(
@@ -650,6 +651,16 @@ def _lost_condition(text, cited):
 
 def _supported(text, cited):
     """알려진 단위·용어 오류를 거른다. 주장 전체의 의미 일치까지 보장하지 않는다."""
+    # 메모리의 구현 근거를 다른 항목의 인용이나 여러 문장의 단어 조합으로 대체하지 않는다.
+    combines = prompt.MEMORY_COMBINATION.search(text)
+    if combines and not any(prompt.MEMORY_COMBINATION.search(line) for line in cited):
+        return False
+    if prompt.PARAMETRIC_MODEL.search(text):
+        supports = (
+            prompt.implements_memory if combines else prompt.PARAMETRIC_MODEL.search
+        )
+        if not any(supports(line) for line in cited):
+            return False
     evidence = " ".join(cited)
     # 원문에 등장한 고유명사는 보존하고 생성 중 섞인 다른 문자만 차단한다.
     if any(
