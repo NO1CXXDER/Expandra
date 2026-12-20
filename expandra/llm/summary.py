@@ -27,6 +27,7 @@ _TERMS = (
         "사전 학습된 트랜스포머 모델",
     ),
     (re.compile(r"\bspeech recognition\b", re.I), "구두 인식", "음성 인식"),
+    (prompt.MASKED_WORDS, "%가 가리고", "%를 가리고"),
     (re.compile(r"\btranscrib\w*.*\bspeech\b", re.I), "구두를", "음성을"),
     (re.compile(r"\binference\b", re.I), "인ference", "추론"),
     (

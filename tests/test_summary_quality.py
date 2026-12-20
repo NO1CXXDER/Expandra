@@ -116,6 +116,11 @@ def test_list_item_can_be_cited_along_with_its_introduction():
     [
         ("Speech recognition model.", "구두 인식", "음성 인식"),
         (
+            "It masks 20% of the words and must predict the masked words.",
+            "입력 단어 중 20%가 가리고 가린 단어를 예측합니다.",
+            "입력 단어 중 20%를 가리고 가린 단어를 예측합니다.",
+        ),
+        (
             "General-purpose speech recognition.",
             "일반적인 음성 인식 모델",
             "범용 음성 인식 모델",
