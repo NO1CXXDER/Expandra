@@ -117,6 +117,18 @@ def test_family_hint_uses_only_fixed_text(lang, hint):
     assert hint not in tasks[0] and hint in tasks[1]
 
 
+def test_korean_translation_hints_are_fixed_and_relevant():
+    source = "[1] PrivateName relies solely on attention, without convolutions."
+    task = client._task("ko", source)
+    assert "어텐션" in task and "합성곱" in task and "만으로" in task
+    assert "PrivateName" not in task and "개체명 인식" not in task
+    assert "합성곱" not in client._task("ko", "[1] Plain text.")
+    assert client._task("en", source) == client._task("en", "[1] Plain text.")
+    definition = "[1] Overview.\n[2] PrivateName is a library for processing text."
+    task = client._task("ko", definition)
+    assert "[2]" in task and "PrivateName" not in task
+
+
 def test_model_hash_and_recheck(tmp_path, monkeypatch):
     binary = tmp_path / "llama-server"
     binary.touch()

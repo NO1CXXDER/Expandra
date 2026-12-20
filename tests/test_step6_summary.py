@@ -136,6 +136,26 @@ def test_unsafe_cached_claim_is_checked_again(db, monkeypatch):
     assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
 
 
+def test_mistranslated_cached_summary_is_hidden_without_regeneration(db, monkeypatch):
+    set_lang("ko")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    raw = "A network based solely on attention, dispensing with recurrence and convolutions."
+    assert t("ui.result.verified") in render(db, raw)
+    cached = {
+        "purpose": {
+            "text": "주로 어텐션을 사용하고 순환과 콜로네이션을 제외합니다.",
+            "evidence": [1],
+        },
+        "features": [],
+    }
+    with db[0]:
+        db[0].execute("UPDATE summary SET body=?", (json.dumps(cached),))
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected request")
+    )
+    assert render(db, raw).splitlines() == [t("ui.result.rejected"), raw]
+
+
 def test_old_summary_missing_bound_is_not_displayed_or_regenerated(db, monkeypatch):
     set_lang("en")
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")

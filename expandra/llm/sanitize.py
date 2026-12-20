@@ -143,6 +143,9 @@ _REQUIRES_MENTION = tuple(
         r"\bpre[- ]?process\w*\b|전처리",
         r"\b(?:sequences?|seq2seq)\b|시퀀스",
         r"\b(?:inference|reasoning)\b|추론",
+        r"\b(?:translat\w*|nmt)\b|번역",
+        r"\b(?:convolution(?:s|al)?|cnns?)\b|합성곱|컨볼루션",
+        r"(?<![a-z])attention(?![a-z])|[어애]텐션",
         r"\bpath\b|파일\s*경로",
         r"\b(?:end[- ]to[- ]end|e2e)\b|종단\s*간|엔드투엔드",
         # 사전 학습된 모델을 제공한다는 말만으로 학습 도구까지 제공하지는 않는다.
@@ -206,6 +209,23 @@ _LANGUAGE_SUPPORT = re.compile(
     re.I,
 )
 _TRANSLATE = re.compile(r"\btranslat\w*\b|번역", re.I)
+_ATTENTION_ONLY = re.compile(
+    r"(?<!not )\b(?:solely|exclusively|only) (?:on )?(?:self[- ])?attention\b", re.I
+)
+_KO_ATTENTION = r"(?:[어애]텐션|주의\s*집중|attention)(?:\s*메커니즘)?"
+_KO_ONLY = re.compile(
+    rf"(?:오직|전적으로|오로지)\s*{_KO_ATTENTION}|{_KO_ATTENTION}\s*(?:에|으로)?만(?!큼|이?\s*아니)",
+    re.I,
+)
+_OMITTED_LAYERS = re.compile(
+    r"\b(?:dispensing with|without) (?:recurrence and convolutions?|convolutions? and recurrence)\b",
+    re.I,
+)
+_LAYER = r"(?:순환|합성곱|컨볼루션)(?:\s*(?:연산|구조|계층|네트워크))?"
+_KO_OMISSION = re.compile(
+    rf"{_LAYER}(?:\s*(?:과|와|및|·|,)\s*{_LAYER})?[을를이가]?\s*(?:완전히\s*)?"
+    r"(?:없[이는다]|대신|(?:배제|제외|제거|생략)(?!하지)|미사용|(?:사용|이용|필요로\s*|포함)하지\s*않|쓰지\s*않)"
+)
 _LANGUAGE_SPLIT = re.compile(r"\benglish[- ]only\b|영어(?:만| 전용)", re.I)
 _FRAGMENT = re.compile(r"\b(?:is|are|was|were|using|with|for|the|of)$", re.I)
 
@@ -315,6 +335,23 @@ def _lost_comparison(text, cited):
                     return True
                 if not sizes(clause[verb.end() :]) <= sizes(text[comparison.end() :]):
                     return True
+    return False
+
+
+def _bad_korean_translation(text, cited):
+    """인용한 구성 요소의 한정과 제외가 한국어에서 뒤집히지 않는지 확인한다."""
+    if "콜로네이션" in text or text.startswith("기술명은"):
+        return True
+    if re.search(_KO_ATTENTION, text, re.I) and any(
+        _ATTENTION_ONLY.search(line) for line in cited
+    ):
+        if re.search(r"주로|대부분|위주", text) or not _KO_ONLY.search(text):
+            return True
+    if any(_OMITTED_LAYERS.search(line) for line in cited):
+        # 한 요소만 제외하고 다른 요소는 사용한다고 쓴 경우도 확인한다.
+        remaining = _KO_OMISSION.sub("", text)
+        if re.search(_LAYER, remaining):
+            return True
     return False
 
 
@@ -452,6 +489,8 @@ def verified(data, lines, lang):
             return False
         cited = [lines[n - 1] for n in refs]
         if not all(safe_excerpt(line) for line in cited):
+            return False
+        if lang == "ko" and _bad_korean_translation(text.strip(), cited):
             return False
         # 콜론으로 끝나는 설명 문장도 있다. 단순 목록 도입부만으로는 항목을 입증할 수 없다.
         if all(

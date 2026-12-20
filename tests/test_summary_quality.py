@@ -117,6 +117,9 @@ def test_list_item_can_be_cited_along_with_its_introduction():
         ("CPU inference.", "CPU 인ference", "CPU 추론"),
         ("Uses CNNs.", "콜로네럴 네트워크(CNN)", "합성곱 신경망(CNN)"),
         ("Computer vision tasks.", "컴퓨터 비주얼", "컴퓨터 비전"),
+        ("A transformer model.", "변환기 모델", "트랜스포머 모델"),
+        ("Takes image patches.", "이미지 피스", "이미지 패치"),
+        ("Named entity recognition.", "명의 엔티티 인식", "개체명 인식"),
     ],
 )
 def test_display_terms_only_from_cited_text(source, variant, preferred):
@@ -125,6 +128,65 @@ def test_display_terms_only_from_cited_text(source, variant, preferred):
     assert display_text(claim, ["Other.", source], "ko") == preferred
     assert display_text(claim, ["Other.", source], "en") == variant
     assert claim["text"] == variant
+
+
+_ARCHITECTURE = (
+    "We propose a network based solely on attention mechanisms, "
+    "dispensing with recurrence and convolutions entirely."
+)
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "주로 어텐션을 이용하며 순환과 합성곱을 배제합니다.",
+        "어텐션만 사용하며 순환과 콜로네이션을 제외합니다.",
+        "순환과 합성곱을 어텐션과 함께 사용합니다.",
+        "어텐션만 사용하며 순환과 합성곱을 포함합니다.",
+        "어텐션만 사용하며 순환과 합성곱을 배제하지 않습니다.",
+        "순환은 사용하고 합성곱은 사용하지 않습니다.",
+        "순환 없이 합성곱을 사용합니다.",
+        "기술명은 어텐션만 사용하는 구조/방법입니다.",
+        "어텐션 메커니즘으로 번역 모델을 개선합니다.",
+        "어텐션만 사용해 번역 모델을 개선합니다.",
+    ],
+)
+def test_korean_exclusions_and_unsupported_results(text, feature):
+    assert not check(text, _ARCHITECTURE, "ko", feature=feature)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "순환과 합성곱을 사용하지 않고 어텐션만으로 구성한 구조입니다.",
+        "어텐션 메커니즘에만 의존하고 순환과 합성곱을 제외합니다.",
+        "합성곱과 순환 없이 오직 어텐션으로 작동합니다.",
+        "트랜스포머는 어텐션만 사용하는 신경망입니다.",
+    ],
+)
+def test_korean_exclusive_scope(text):
+    assert check(text, _ARCHITECTURE, "ko")
+
+
+def test_qualifier_applies_only_to_cited_component():
+    assert check(
+        "어텐션과 합성곱을 결합합니다.",
+        "It uses not only attention but also convolutions.",
+        "ko",
+    )
+    assert check("주로 어텐션을 씁니다.", "It relies mainly on attention.", "ko")
+    assert check(
+        "어텐션과 합성곱을 함께 씁니다.", "It uses attention and convolutions.", "ko"
+    )
+    assert check(
+        "주로 어텐션을 씁니다.",
+        "Trained solely on text, it mainly uses attention.",
+        "ko",
+    )
+    assert not check("합성곱을 사용합니다.", "It uses attention.", "ko")
+    assert not check("어텐션을 사용합니다.", "It uses convolutions.", "ko")
+    assert check("번역 모델입니다.", "A translation model.", "ko")
 
 
 @pytest.mark.parametrize(
