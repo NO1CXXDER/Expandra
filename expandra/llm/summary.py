@@ -174,9 +174,9 @@ def prepare(items) -> SummaryInput:
         flagged = flagged or suspicious(doc)
         if item["source"] == "huggingface":
             header, doc = split_card_header(doc)
-            # 요약에서 뺀 메타데이터도 마크다운으로 나눈 지시까지 검사한다.
+            # 머리말과 본문에 걸친 지시까지 검사하되 요약과 발췌에는 본문만 쓴다.
             if header:
-                flagged = flagged or suspicious(" ".join(sentences([header])))
+                flagged = flagged or suspicious(" ".join(sentences([header + doc])))
         docs.append(doc)
     lines = sentences(docs)
     return SummaryInput(lines, flagged or suspicious(" ".join(lines)))
