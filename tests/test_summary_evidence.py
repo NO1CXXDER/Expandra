@@ -635,6 +635,33 @@ def test_korean_masking_preserves_word_unit_and_requires_cited_effect(feature):
     assert supported(effect, lines, [1, 2], "ko", feature)
 
 
+_QWEN_PARAMETERS = "Qwen3-4B is a causal language model with 4.0B parameters."
+
+
+@pytest.mark.parametrize("feature", [False, True])
+@pytest.mark.parametrize(
+    ("text", "source"),
+    [
+        ("4.0B 파라미터 언어 모델입니다.", _QWEN_PARAMETERS),
+        ("인과 언어 모델이며 4.0B 매개변수 모델입니다.", _QWEN_PARAMETERS),
+        ("1550M 파라미터 모델입니다.", "The model has 1550M parameters."),
+        ("하이퍼파라미터 모델을 사용합니다.", "It tunes a hyperparameter model."),
+    ],
+)
+def test_parameter_count_is_not_a_parametric_memory_claim(text, source, feature):
+    assert supported(text, [source], [1], "ko", feature)
+
+
+def test_parameter_count_still_needs_matching_evidence():
+    for count in ("8.0B", "4.0M"):
+        claim = f"{count} 파라미터 언어 모델입니다."
+        assert not supported(claim, [_QWEN_PARAMETERS], [1], "ko")
+    assert not supported("매개변수 기반 모델입니다.", [_QWEN_PARAMETERS], [1], "ko")
+    assert not supported(
+        "매개변수 기반 모델입니다.", ["4.0B 파라미터 언어 모델입니다."], [1], "ko"
+    )
+
+
 _MEMORY_SOURCES = [
     "We explore systems which combine pre-trained parametric and non-parametric memory for generation.",
     "The parametric memory is a pre-trained seq2seq model and the non-parametric memory is an index.",
@@ -662,6 +689,13 @@ def test_parametric_model_needs_implementation_and_combination(lang, text, featu
     assert supported(text, _MEMORY_SOURCES, [1, 2], lang, feature)
     assert supported(text, _MEMORY_SOURCES[::-1], [2, 3], lang, feature)
     assert supported(text, [" ".join(_MEMORY_SOURCES[:2])], [1], lang, feature)
+
+
+def test_parameter_count_does_not_hide_a_separate_memory_claim():
+    text = "4.0B 파라미터 모델이며 매개변수 모델과 비매개변수 메모리를 결합합니다."
+    lines = [_QWEN_PARAMETERS, *_MEMORY_SOURCES]
+    assert not supported(text, lines, [1, 2], "ko")
+    assert supported(text, lines, [1, 2, 3], "ko")
 
 
 def test_parametric_model_is_not_inferred_from_nearby_words():

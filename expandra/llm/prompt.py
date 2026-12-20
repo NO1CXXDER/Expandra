@@ -36,7 +36,11 @@ MEMORY_COMBINATION = re.compile(
     r"\s*(?:기반\s*)?메모리.{0,20}(?:결합|조합)",
     re.I,
 )
-PARAMETRIC_MODEL = re.compile(
+# 모델 크기(4.0B 파라미터 모델 등)와 하이퍼파라미터는 메모리 구현 근거가 아니다.
+_PARAMETER_COUNT_OR_HYPER = re.compile(
+    r"(?:\d[kmb]?|하이퍼)\s*(?:매개변수|파라미터)(?=\s*(?:언어\s*)?모델)", re.I
+)
+_PARAMETRIC_MODEL = re.compile(
     r"(?<!non[- ])\bparametric (?P<en_memory>memory (?:is|uses) (?:an? )?)?"
     r"(?:pre[- ]?trained )?(?:(?:seq2seq|sequence-to-sequence|language) )?models?\b"
     r"|(?<!비)(?<!비 )(?:매개변수|파라미터)\s*(?:기반의?\s*)?"
@@ -80,11 +84,19 @@ def component_hint(numbered):
     return ""
 
 
+def _parametric_models(line):
+    return _PARAMETRIC_MODEL.finditer(_PARAMETER_COUNT_OR_HYPER.sub(" ", line))
+
+
+def has_parametric_model(line):
+    return any(_parametric_models(line))
+
+
 def implements_memory(line):
     """다른 용도의 매개변수 모델을 메모리의 구현 근거로 쓰지 않는다."""
     return any(
         match["en_memory"] or match["ko_memory"] or MEMORY_COMBINATION.search(line)
-        for match in PARAMETRIC_MODEL.finditer(line)
+        for match in _parametric_models(line)
     )
 
 
@@ -93,7 +105,7 @@ def memory_model_ref(numbered, contribution):
     lines = NUMBERED.findall(numbered)
     for (number, line), (ref, detail) in zip(lines, lines[1:]):
         if number == contribution and MEMORY_COMBINATION.search(line):
-            if not PARAMETRIC_MODEL.search(line) and implements_memory(detail):
+            if not has_parametric_model(line) and implements_memory(detail):
                 return ref
     return None
 

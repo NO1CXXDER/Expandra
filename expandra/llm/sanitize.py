@@ -655,10 +655,8 @@ def _supported(text, cited):
     combines = prompt.MEMORY_COMBINATION.search(text)
     if combines and not any(prompt.MEMORY_COMBINATION.search(line) for line in cited):
         return False
-    if prompt.PARAMETRIC_MODEL.search(text):
-        supports = (
-            prompt.implements_memory if combines else prompt.PARAMETRIC_MODEL.search
-        )
+    if prompt.has_parametric_model(text):
+        supports = prompt.implements_memory if combines else prompt.has_parametric_model
         if not any(supports(line) for line in cited):
             return False
     evidence = " ".join(cited)
