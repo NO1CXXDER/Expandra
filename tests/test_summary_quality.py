@@ -127,6 +127,11 @@ def test_list_item_can_be_cited_along_with_its_introduction():
         ("CPU inference.", "CPU 인ference", "CPU 추론"),
         ("Uses CNNs.", "콜로네럴 네트워크(CNN)", "합성곱 신경망(CNN)"),
         ("Computer vision tasks.", "컴퓨터 비주얼", "컴퓨터 비전"),
+        (
+            "Models share a common code structure.",
+            "동일한 구조를 공유합니다.",
+            "동일한 코드 구조를 공유합니다.",
+        ),
         ("A transformer model.", "변환기 모델", "트랜스포머 모델"),
         ("Takes image patches.", "이미지 피스", "이미지 패치"),
         ("Named entity recognition.", "명의 엔티티 인식", "개체명 인식"),
@@ -138,6 +143,14 @@ def test_display_terms_only_from_cited_text(source, variant, preferred):
     assert display_text(claim, ["Other.", source], "ko") == preferred
     assert display_text(claim, ["Other.", source], "en") == variant
     assert claim["text"] == variant
+
+
+def test_distinguish_network_design_from_code_structure():
+    claim = {"text": "동일한 구조를 공유합니다.", "evidence": [1]}
+    assert (
+        display_text(claim, ["The neural networks share one structure."], "ko")
+        == claim["text"]
+    )
 
 
 _ARCHITECTURE = (

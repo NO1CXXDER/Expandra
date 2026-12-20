@@ -50,6 +50,16 @@ _TERMS = (
     ),
     (re.compile(r"\bdense vectors?\b", re.I), "밀도 벡터", "밀집 벡터"),
     (re.compile(r"\bcomputer vision\b", re.I), "컴퓨터 비주얼", "컴퓨터 비전"),
+    # 구현 코드를 통일해도 모델의 내부 설계가 같아지는 것은 아니다.
+    (
+        re.compile(
+            r"\bshare (?:one|the same|a common) code structure\b"
+            r"|\bhow (?:every|each) model is written\b.{0,80}\bshare (?:one|the same) structure\b",
+            re.I,
+        ),
+        "동일한 구조를 공유",
+        "동일한 코드 구조를 공유",
+    ),
 )
 
 
