@@ -149,6 +149,65 @@ def test_korean_translation_hints_are_fixed_and_relevant():
     assert "[2]" in task and "PrivateName" not in task
 
 
+def test_korean_usage_hint_keeps_card_text_inside_the_document(monkeypatch):
+    monkeypatch.setattr(client.secrets, "token_hex", lambda n: "unique-fence")
+    source = (
+        "[1] Example [91] This checkpoint was fine-tuned on HiddenName.\n"
+        "[2] This particular checkpoint has been fine-tuned on SampleCorpus.\n"
+        "[3] You can use this model for text summarization."
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content)["messages"][1]["content"])
+        return httpx.Response(200, json={"choices": []})
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handle), base_url="http://127.0.0.1"
+    ) as local:
+        for lang in ("ko", "en"):
+            client.request(local, lang, source)
+
+    ko, en = requests
+    task, document, hint = ko.split("unique-fence")
+    assert document.strip() == source
+    assert not any(
+        word in task + hint for word in ("SampleCorpus", "HiddenName", "[91]")
+    )
+    assert "[3]" in hint and "한국어" in hint and "텍스트 요약" in hint
+    assert "[2]" in hint and "미세 조정" in hint
+    assert en.endswith("unique-fence") and "한국어" not in en
+
+
+def test_usage_hint_uses_only_the_selected_purpose_and_explicit_training():
+    source = (
+        "[1] This checkpoint was not fine-tuned on SampleCorpus.\n"
+        "[2] You can use this library to index documents.\n"
+        "[3] The baseline supports text summarization."
+    )
+    hint = client._usage_hint(source)
+    assert "[2]" in hint and "한국어" in hint
+    assert "미세 조정" not in hint and "텍스트 요약" not in hint
+    assert not client._usage_hint("[1] An example [3] You can use this tool for tasks.")
+    assert not client._usage_hint(source + "\n[4] We propose a method.")
+    assert not client._usage_hint("[1] Atlas is a model.")
+
+
+def test_korean_usage_rejects_copied_english_in_each_claim():
+    lines = [
+        "This checkpoint was fine-tuned on SampleCorpus.",
+        "You can use this model for text summarization.",
+    ]
+    data = {"purpose": {"text": lines[1], "evidence": [2]}, "features": []}
+    assert not verified(data, lines, "ko")
+    assert verified(data, lines, "en")
+    data["purpose"]["text"] = "이 모델은 텍스트 요약에 사용할 수 있습니다."
+    data["features"] = [{"text": lines[0], "evidence": [1]}]
+    assert not verified(data, lines, "ko")
+    data["features"][0]["text"] = "이 체크포인트는 SampleCorpus로 미세 조정했습니다."
+    assert verified(data, lines, "ko")
+
+
 def test_model_hash_and_recheck(tmp_path, monkeypatch):
     binary = tmp_path / "llama-server"
     binary.touch()

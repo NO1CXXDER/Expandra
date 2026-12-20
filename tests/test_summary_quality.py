@@ -41,6 +41,12 @@ def check(text, source, lang="en", *, feature=False):
         ("어휘를 번역합니다.", "Used for machine translation.", "ko"),
         ("단어 단위 번역에 특화됐습니다.", "Used for translation.", "ko"),
         ("다른下游 작업을 지원합니다.", "Supports downstream tasks.", "ko"),
+        (
+            "이 모델은 …에 사용할 수 있습니다.",
+            "You can use it for summarization.",
+            "ko",
+        ),
+        ("...로 미세 조정했습니다.", "Fine-tuned on example data.", "ko"),
         ("Returns a model.", "The module has the following methods:", "en"),
         ("Performs retrieval using dense,", "Dense retrieval.", "en"),
         ("Uses the encoder as a", "Uses the encoder as a base.", "en"),

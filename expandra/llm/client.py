@@ -26,8 +26,14 @@ _CONTRIBUTION = re.compile(
     re.I | re.M,
 )
 _DEFINITION = re.compile(
-    r"^\[([1-9][0-9]{0,2})\] (?:you can use this (?:model|library|tool) (?:for|to) "
+    r"^\[([1-9][0-9]{0,2})\] (?:"
+    r"you can use this (?:model|library|tool) (?:for|to) (?P<usage>.+)"
     r"|[\w.-]+ is (?:a|an|the) (?:[\w-]+ ){0,4}(?:library|framework|model|toolkit|tool)\b)",
+    re.I | re.M,
+)
+_CHECKPOINT = re.compile(
+    r"^\[([1-9][0-9]{0,2})\] this (?:particular )?checkpoint "
+    r"(?:has been|was|is) fine[- ]?tuned on \S",
     re.I | re.M,
 )
 _EXCLUSIVE_BASIS = re.compile(
@@ -253,6 +259,25 @@ def _task(lang, numbered):
     return task
 
 
+def _usage_hint(numbered):
+    """영문 사용 예문을 그대로 복사하지 않도록 문서 뒤에서 번역할 근거를 짚는다."""
+    definition = _DEFINITION.search(numbered)
+    if not definition or not definition["usage"] or _CONTRIBUTION.search(numbered):
+        return ""
+    hint = (
+        "\n원문 끝. 영어 문장을 복사하지 마세요. 모든 text는 한국어로 쓰세요."
+        f" purpose는 [{definition[1]}]의 사용 목적만 한국어 한 문장으로 번역하세요."
+    )
+    if re.search(r"\btext summari[sz]ation\b", definition["usage"], re.I):
+        hint += " text summarization은 텍스트 요약입니다."
+    if checkpoint := _CHECKPOINT.search(numbered):
+        hint += (
+            f" features는 [{checkpoint[1]}]만 인용해 미세 조정에 사용한 데이터를"
+            " 한국어 한 문장으로 설명하세요. 데이터 이름은 유지하세요."
+        )
+    return hint
+
+
 def request(client, lang, numbered):
     task = _task(lang, numbered)
     hint = _compute_hint(numbered) if lang == "ko" else ""
@@ -267,13 +292,16 @@ def request(client, lang, numbered):
         )
     fence = secrets.token_hex(16)
     document = numbered.replace(fence, "")
+    content = f"{task}{hint}\n{fence}\n{document}\n{fence}"
+    if lang == "ko" and not hint:
+        content += _usage_hint(numbered)
     payload = {
         "messages": [
             {
                 "role": "system",
                 "content": instructions,
             },
-            {"role": "user", "content": f"{task}{hint}\n{fence}\n{document}\n{fence}"},
+            {"role": "user", "content": content},
         ],
         "response_format": {
             "type": "json_schema",

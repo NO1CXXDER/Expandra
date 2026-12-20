@@ -283,6 +283,9 @@ def _complete(text, limit, lang):
     if len(text) == limit and not value.endswith((".", "!", "?", "。")):
         return False
     if lang == "ko":
+        # NFKC로 ‘…’가 ‘...’이 된다. 조사 앞에 번역 예시의 빈칸이 남은 경우다.
+        if re.search(r"\.{3,}\s*(?:에|로|으로|을|를|만|보다|없이)(?:\s|$)", value):
+            return False
         return bool(re.search("[가-힣]", value))
     return bool(re.search("[A-Za-z]", value)) and not re.search("[가-힣]", value)
 
