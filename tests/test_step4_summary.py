@@ -120,7 +120,10 @@ def test_family_hint_uses_only_fixed_text(lang, hint):
 def test_korean_translation_hints_are_fixed_and_relevant():
     source = "[1] PrivateName relies solely on attention, without convolutions."
     task = client._task("ko", source)
-    assert "어텐션" in task and "합성곱" in task and "만으로" in task
+    assert "어텐션" in task and "합성곱" in task and "‘만’" in task
+    assert "‘만’" not in client._task("ko", "[1] A tool based mainly on graphs.")
+    assert "‘만’" in client._task("ko", "[1] A tool based solely on graphs.")
+    assert "‘만’" not in client._task("ko", "[1] A tool not based solely on graphs.")
     assert "PrivateName" not in task and "개체명 인식" not in task
     assert "합성곱" not in client._task("ko", "[1] Plain text.")
     assert client._task("en", source) == client._task("en", "[1] Plain text.")

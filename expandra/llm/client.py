@@ -25,6 +25,9 @@ _DEFINITION = re.compile(
     r"|[\w.-]+ is (?:a|an|the) (?:[\w-]+ ){0,4}(?:library|framework|model|toolkit|tool)\b)",
     re.I | re.M,
 )
+_EXCLUSIVE_BASIS = re.compile(
+    r"(?<!not )\b(?:based|rel(?:y|ies|ying)) (?:solely|exclusively|only) on\b", re.I
+)
 UNKNOWN_PURPOSE = {
     "ko": "원문에 용도가 명시되지 않았습니다.",
     "en": "The source does not state a purpose.",
@@ -102,7 +105,7 @@ _INSTRUCTIONS = {
 
 # 원문에서 찾은 용어에 대해서만 미리 정한 번역을 안내한다.
 _KO_GLOSSARY = (
-    (r"\bsolely\b", "solely = …만으로"),
+    (r"\bsolely\b", "solely = 오직"),
     (r"\bdispensing with\b", "dispensing with = …을 사용하지 않고"),
     (r"\bconvolutions?\b", "convolution = 합성곱"),
     (r"\brecurrence\b", "recurrence = 순환"),
@@ -128,7 +131,8 @@ _KO_GLOSSARY = (
 
 def _task(lang, numbered):
     task = (
-        "용도와 특징을 한국어로 요약하세요. 인용 문장에 없는 설명은 덧붙이지 마세요."
+        "용도와 특징을 한국어로 요약하세요. 모든 text에 한글을 포함하세요. "
+        "인용 문장에 없는 설명은 덧붙이지 마세요."
         if lang == "ko"
         else "Summarize the main task in English. Only cite the sentences needed for each fact."
     )
@@ -157,6 +161,12 @@ def _task(lang, numbered):
         ]
         if terms:
             task += " 번역할 때 참고할 용어는 " + ", ".join(terms) + "입니다."
+        if _EXCLUSIVE_BASIS.search(numbered):
+            task += (
+                " 특정 요소에만 기반한다고 명시한 경우 그 명사 바로 뒤에 조사 ‘만’을 붙이세요. "
+                "배제한 요소도 있으면 ‘없이’로 이어 한 문장에 구조를 설명하세요. "
+                "이미 설명한 구조는 features에 반복하지 마세요."
+            )
     return task
 
 
