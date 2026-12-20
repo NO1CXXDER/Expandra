@@ -122,6 +122,11 @@ def test_list_item_can_be_cited_along_with_its_introduction():
         ("Sequences of image patches.", "이미지 풍부한 시퀀스", "이미지 패치 시퀀스"),
         ("Searches dense vectors.", "밀도 벡터", "밀집 벡터"),
         ("Transcribes Korean speech.", "한국어 구두를", "한국어 음성을"),
+        (
+            "Transferred to small image recognition benchmarks.",
+            "이미지 인식 대회에 전이합니다.",
+            "이미지 인식 벤치마크에 전이합니다.",
+        ),
         ("Pretrained transformers.", "전개 모델", "트랜스포머 모델"),
         ("Pretrained transformers.", "사전 학습된 전개자", "사전 학습된 트랜스포머"),
         ("CPU inference.", "CPU 인ference", "CPU 추론"),
@@ -190,6 +195,12 @@ def test_korean_exclusions_and_unsupported_results(text, feature):
 )
 def test_korean_exclusive_scope(text):
     assert check(text, _ARCHITECTURE, "ko")
+
+
+def test_keep_actual_competitions_in_benchmark_descriptions():
+    claim = {"text": "이미지 인식 대회입니다.", "evidence": [1]}
+    lines = ["An image recognition competition using image recognition benchmarks."]
+    assert display_text(claim, lines, "ko") == claim["text"]
 
 
 def test_lower_compute_without_the_original_comparison_is_misleading():

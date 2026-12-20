@@ -39,6 +39,14 @@ _TERMS = (
     (re.compile(r"\btransformers?\b", re.I), "변환기 모델", "트랜스포머 모델"),
     (re.compile(r"\bimage patches\b", re.I), "이미지 피스", "이미지 패치"),
     (
+        re.compile(
+            r"^(?!.*\b(?:competitions?|contests?|challenges?)\b).*\bimage recognition benchmarks?\b",
+            re.I,
+        ),
+        "이미지 인식 대회",
+        "이미지 인식 벤치마크",
+    ),
+    (
         re.compile(r"\bnamed entity recognition\b", re.I),
         "명의 엔티티 인식",
         "개체명 인식",
