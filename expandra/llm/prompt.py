@@ -43,6 +43,31 @@ COMPONENT_INTRO = re.compile(
     r"(?:the following|two|three|four|five|\d+) (?:core |main )?components?\s*[:：]$",
     re.I,
 )
+_MODEL_TASK = re.compile(
+    r"^([\w.-]+) is an? (?:state-of-the-art |pre[- ]?trained )?model for \w", re.I
+)
+_MODEL_STRUCTURE = re.compile(
+    r"^([\w.-]+) is an? (?:[\w-]+ ){0,4}(?:encoder-decoder|decoder-only|encoder-only) model\b",
+    re.I,
+)
+
+
+def architecture_hint(numbered):
+    """같은 모델의 용도와 구조를 별도로 명시한 문장의 번호만 전달한다."""
+    task = None
+    for n, line in NUMBERED.findall(numbered):
+        if task is None:
+            if match := _MODEL_TASK.match(line):
+                task = (match[1], n)
+        elif (match := _MODEL_STRUCTURE.match(line)) and match[1] == task[0]:
+            return (
+                f"\nEnd of document. For purpose, cite only [{task[1]}]. Start with the model "
+                "name followed by 'is a model for' and copy the tasks. Skip parenthetical "
+                "abbreviations, adjectives before 'model', and the paper title. "
+                f"For the only feature, copy the architecture phrase from [{n}] and cite "
+                "that sentence alone. Do not repeat the tasks."
+            )
+    return ""
 
 
 def component_hint(numbered):

@@ -291,3 +291,58 @@ def test_suspicious_source_and_rejected_content(db, monkeypatch):
         0,
         "{}",
     )
+
+
+@pytest.mark.parametrize("lang", ["ko", "en"])
+def test_retry_summary_only_retries_a_rejection(db, monkeypatch, lang):
+    from expandra.i18n import t
+    from expandra.llm import summary
+
+    tech = key(db, "ko-asr")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    generate = summary._generate
+    calls = []
+
+    def respond(conn, paths, mode, language, numbered):
+        calls.append(language)
+        # 두 번째 거부 뒤에도 사용자가 요청하면 다시 시도할 수 있다.
+        return generate(
+            conn, paths, "malicious" if len(calls) <= 2 else mode, language, numbered
+        )
+
+    monkeypatch.setattr(summary, "_generate", respond)
+    assert "--retry-summary" in invoke("show", "--help", lang=lang)
+    assert "--retry-summary" in invoke("show", tech, lang=lang)
+    assert t("ui.result.working") not in invoke("show", tech, lang=lang)
+    assert calls == [lang]
+    out = invoke("show", tech, "--retry-summary", lang=lang)
+    assert t("ui.result.rejected") in out and "curl" not in out
+    assert tuple(db.execute("SELECT verified,body FROM summary").fetchone()) == (
+        0,
+        "{}",
+    )
+    assert calls == [lang, lang]
+    assert t("ui.result.verified") in invoke("show", tech, "--retry-summary", lang=lang)
+    assert t("ui.result.working") not in invoke(
+        "show", tech, "--retry-summary", lang=lang
+    )
+    assert t("ui.result.working") not in invoke("show", tech, lang=lang)
+    assert calls == [lang] * 3
+    assert tuple(db.execute("SELECT verified,lang FROM summary").fetchone()) == (
+        1,
+        lang,
+    )
+
+
+def test_retry_still_checks_suspicious_source_and_model(db, monkeypatch):
+    from expandra.llm import summary
+
+    monkeypatch.setattr(
+        summary, "_generate", lambda *a: pytest.fail("unexpected inference")
+    )
+    tech = key(db, "ko-asr")
+    assert "원문 발췌" in invoke("show", tech, "--retry-summary")
+    monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
+    out = invoke("show", key(db, "injected-asr"), "--retry-summary")
+    assert "의심" in out and "rm -rf" not in out
+    assert db.execute("SELECT COUNT(*) FROM summary").fetchone()[0] == 0

@@ -391,7 +391,10 @@ def request(client, lang, numbered):
     content = f"{task}{hint}\n{fence}\n{document}\n{fence}"
     features = []
     if lang == "en":
-        content += prompt.purpose_hint(numbered) or prompt.component_hint(numbered)
+        primary = prompt.purpose_hint(numbered) or prompt.component_hint(numbered)
+        if not primary:
+            hint = prompt.architecture_hint(numbered)
+        content += primary or hint
     elif not hint:
         if usage := _usage_hint(numbered):
             content += usage

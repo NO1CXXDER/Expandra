@@ -11,10 +11,10 @@ from expandra.i18n import t
 from expandra.store.db import connect
 
 
-def _display(command, argument):
+def _display(command, argument, **options):
     try:
         with closing(connect()) as conn:
-            command(conn, argument)
+            command(conn, argument, **options)
     except ModuleNotFoundError as exc:
         if exc.name not in {
             "expandra.recommend.rank",
@@ -43,5 +43,8 @@ def register(app: typer.Typer) -> None:
         tech_id: Annotated[
             int, typer.Argument(metavar="ID", help=t("ui.show.id_help"))
         ],
+        retry_summary: Annotated[
+            bool, typer.Option("--retry-summary", help=t("ui.show.retry_help"))
+        ] = False,
     ) -> None:
-        _display(results.show, tech_id)
+        _display(results.show, tech_id, retry_summary=retry_summary)
