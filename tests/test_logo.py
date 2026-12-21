@@ -61,6 +61,19 @@ def test_tight_terminal_keeps_the_menu_without_logo(size):
     assert "❯ " + t("ui.menu.trends") in out
 
 
+@pytest.mark.parametrize(
+    ("width", "height", "shown"),
+    [(36, 20, True), (35, 20, False), (36, 19, False), (200, 60, True)],
+)
+def test_logo_threshold_is_exact_on_every_platform(width, height, shown):
+    # 콘솔이 폭을 어떻게 재든 상관없게 크기를 직접 넘긴다.
+    set_lang("ko")
+    console = Console(width=200, height=60, color_system=None)
+    with console.capture() as capture:
+        console.print(menu._panel("trends", True, 3, width, height))
+    assert bool(set(capture.get()) & set(BLOCKS)) is shown
+
+
 def sgr_kinds(output):
     """출력의 SGR 코드를 전경색(fg) · 배경색(bg) · 그 밖(other)으로 나눈다."""
     kinds = set()
