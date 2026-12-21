@@ -32,6 +32,36 @@ def test_logo_rows_match_their_colors():
     assert logo.logo().plain.splitlines() == ROWS
 
 
+# 이름 글자의 점 그림. 한 칸이 위아래 두 점이므로 4줄이 8행이 된다.
+WORD_PIXELS = """
+.......................................
+####........................#..........
+#....#..#.###...##..###...###.#.##..##.
+###..#..#.#..#....#.#..#.#..#.##......#
+#.....##..#..#..###.#..#.#..#.#.....###
+#....#..#.#..#.#..#.#..#.#..#.#....#..#
+####.#..#.###...###.#..#..###.#.....###
+..........#............................
+""".split()
+
+
+def test_word_spells_expandra():
+    halves = {" ": "..", "▀": "#.", "▄": ".#", "█": "##"}
+    pixels = []
+    for row in logo._WORD:
+        pixels += ["".join(halves[char][half] for char in row) for half in (0, 1)]
+    assert pixels == WORD_PIXELS
+
+
+def test_icon_art_is_the_reviewed_one():
+    assert [chars for chars, _ in logo._ICON] == [
+        "███  ▄██",
+        " ▀▄▄███▀",
+        "█████▀▄▄",
+        "███▀  ██",
+    ]
+
+
 @pytest.mark.parametrize("lang", ["ko", "en"])
 # Windows의 옛 콘솔에서는 Rich가 폭을 한 칸 줄여 쓰므로 경계보다 한 칸 넓게 잡는다.
 @pytest.mark.parametrize("size", [(80, 24), (53, 20), (120, 40)])
