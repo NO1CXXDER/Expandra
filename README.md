@@ -10,6 +10,13 @@ Python 3.11 이상, Git, [uv](https://docs.astral.sh/uv/)가 필요합니다. �
 
 ```sh
 uv tool install git+https://github.com/NO1CXXDER/Expandra.git
+```
+
+터미널에서 `expandra`를 입력하면 메뉴가 열립니다. ↑·↓로 이동하고 Enter로 선택하세요. 처음에는 **사용자 설정**이 선택됩니다. 설정을 마친 뒤 **지금 수집하기**를 직접 선택하면 수집이 시작됩니다. 메뉴에서 Q를 누르면 종료합니다.
+
+각 명령을 직접 실행할 수도 있습니다. `expandra --help`와 입력 또는 출력이 파이프에 연결된 `expandra`는 도움말을 표시합니다.
+
+```sh
 expandra init --ui-lang ko
 ```
 
@@ -75,6 +82,13 @@ You need Python 3.11+, Git and [uv](https://docs.astral.sh/uv/). While the repos
 
 ```sh
 uv tool install git+https://github.com/NO1CXXDER/Expandra.git
+```
+
+Run `expandra --lang en` to open the English menu. Use ↑ and ↓ to move, Enter to select and Q to quit. The first run highlights **Preferences**. Select **Collect now** when you are ready to start a scan.
+
+You can also run commands directly. Use `expandra --help` for help. Running `expandra` without a command also prints help when input or output is redirected.
+
+```sh
 expandra --lang en init --ui-lang en
 ```
 

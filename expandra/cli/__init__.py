@@ -68,6 +68,16 @@ def _check_lang(value: str | None) -> str | None:
     return value
 
 
+def _interactive() -> bool:
+    # 콘솔 없이 시작하면 표준 스트림이 없거나 터미널 여부를 확인할 수 없다.
+    if sys.stdin is None or sys.stdout is None:
+        return False
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (OSError, ValueError):
+        return False
+
+
 def create_app() -> typer.Typer:
     app = typer.Typer(
         cls=LocalizedGroup, add_completion=False, pretty_exceptions_show_locals=False
@@ -88,7 +98,12 @@ def create_app() -> typer.Typer:
     ) -> None:
         # --lang 값은 명령을 등록하기 전에 decide_lang()이 이미 읽었다.
         if ctx.invoked_subcommand is None:
-            typer.echo(ctx.get_help())
+            if _interactive():
+                from expandra.cli.menu import run_menu
+
+                run_menu(ctx)
+            elif sys.stdout is not None and not getattr(sys.stdout, "closed", False):
+                typer.echo(ctx.get_help())
             raise typer.Exit(0)
 
     return app
