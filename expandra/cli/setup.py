@@ -1,8 +1,6 @@
 """init의 대화형 입력과 옵션 입력에 같은 검사 규칙을 적용한다(§3.2)."""
 
-import json
 import platform
-import re
 import sqlite3
 from contextlib import closing
 from typing import Annotated
@@ -10,6 +8,15 @@ from typing import Annotated
 import psutil
 import typer
 
+from expandra.cli import _interactive
+from expandra.cli.init_input import (
+    ask,
+    choice,
+    interests,
+    language_code,
+    memory_gb,
+    path_input,
+)
 from expandra.cli.layout import UserCommand
 from expandra.collect.http import safe_query
 from expandra.common.timeutil import parse_interval
@@ -28,76 +35,15 @@ def _detected_memory() -> str:
         return ""
 
 
-def _memory(value: str) -> int | None:
-    if re.fullmatch(r"[0-9]{1,18}", value):
-        return int(value) or None
-    return None
-
-
-def _choice(options):
-    def parse(value):
-        return value.lower() if value.lower() in options else None
-
-    return parse
-
-
-def _list(values, parse):
-    result = {}
-    for value in values:
-        item = parse(value.strip())
-        if not item:
-            return None
-        result[item.lower()] = None
-    return list(result)
-
-
-def _ask(name, supplied, yes, parse, default=""):
-    """사용자가 직접 입력한 값만 다시 묻는다. 옵션 오류에는 원문을 노출하지 않는다."""
-    interactive = not yes and supplied is None
-    while True:
-        if interactive:
-            raw = typer.prompt(
-                t("ui.init." + name), default=default, show_default=bool(default)
-            )
-        else:
-            raw = default if supplied is None else supplied
-        result = parse(raw.strip() if isinstance(raw, str) else raw)
-        if result is not None:
-            return result
-        typer.echo(t("ui.init.invalid_" + name), err=True)
-        if not interactive:
-            raise typer.Exit(1 if supplied is None else 2)
-
-
-def _interests(name, supplied, yes, old, parse):
-    def read(raw):
-        if isinstance(raw, str):
-            if raw == "-":
-                return []
-            try:
-                raw = raw.split(",") if raw else json.loads(old)
-            except (TypeError, ValueError):
-                return None
-        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-            return None
-        return _list(raw, parse)
-
-    return _ask(name, supplied or None, yes, read)
-
-
-def _path(verify, clear):
-    def register(raw):
-        if not raw:
-            return {}
-        if raw == "-":
-            return clear
-        try:
-            return verify(raw)
-        except (OSError, ValueError, RuntimeError):
-            # 경로 오류에 홈 디렉터리 등 개인 정보가 들어 있을 수 있다.
-            return None
-
-    return register
+def _save(conn, profile, settings):
+    try:
+        save_profile(conn, profile, settings)
+    except sqlite3.Error:
+        typer.echo(t("ui.init.failed"), err=True)
+        raise typer.Exit(2) from None
+    typer.echo(t("ui.init.saved", minutes=settings["interval.default"]))
+    if not profile.fields and not profile.keywords:
+        typer.echo(t("ui.init.empty"))
 
 
 def register_init(app: typer.Typer) -> None:
@@ -145,7 +91,31 @@ def register_init(app: typer.Typer) -> None:
         with closing(connect()) as conn:
             previous = conn.execute("SELECT * FROM profile WHERE id=1").fetchone()
             old = dict(previous) if previous else {}
-            lang = _ask("ui", ui_lang, yes, _choice(LANGS), get_setting(conn, "lang"))
+            # 옵션, 스크립트와 리디렉션에서는 기존 질문과 종료 코드를 유지한다.
+            if (
+                all(
+                    ctx.get_parameter_source(key).name == "DEFAULT"
+                    for key in ctx.params
+                )
+                and _interactive()
+            ):
+                from expandra.cli.wizard import Setup
+
+                original = get_lang()
+                try:
+                    profile, settings = Setup(
+                        conn,
+                        old,
+                        _detected_memory(),
+                        bool(ctx.parent and ctx.parent.params.get("lang")),
+                    ).run()
+                    _save(conn, profile, settings)
+                except (typer.Exit, typer.Abort, KeyboardInterrupt, EOFError):
+                    set_lang(original)
+                    raise
+                return
+
+            lang = ask("ui", ui_lang, yes, choice(LANGS), get_setting(conn, "lang"))
             if ctx.parent is None or not ctx.parent.params.get("lang"):
                 set_lang(lang)
             catalog = load_fields()["fields"]
@@ -154,40 +124,40 @@ def register_init(app: typer.Typer) -> None:
                 if not field:
                     for key, info in catalog.items():
                         typer.echo(f"  {key} · {info['name'][get_lang()]}")
-            fields = _interests(
-                "field", field, yes, old.get("fields", "[]"), _choice(catalog)
+            fields = interests(
+                "field", field, yes, old.get("fields", "[]"), choice(catalog)
             )
-            keywords = _interests(
+            keywords = interests(
                 "keyword", keyword, yes, old.get("keywords", "[]"), safe_query
             )
-            languages = _interests(
+            languages = interests(
                 "language",
                 language,
                 yes,
                 old.get("languages", "[]"),
-                lambda s: s if re.fullmatch("[a-zA-Z]{2,3}", s) else None,
+                language_code,
             )
 
             detected = platform.system().lower()
-            system = _ask(
+            system = ask(
                 "os",
                 os_name,
                 yes,
-                _choice(("macos", "windows", "linux")),
+                choice(("macos", "windows", "linux")),
                 old.get("os", "macos" if detected == "darwin" else detected),
             )
-            ram = _ask(
+            ram = ask(
                 "memory",
                 memory,
                 yes,
-                _memory,
+                memory_gb,
                 str(old.get("memory_gb") or ("" if memory else _detected_memory())),
             )
-            device = _ask(
+            device = ask(
                 "accelerator",
                 accelerator,
                 yes,
-                _choice(("none", "apple", "nvidia")),
+                choice(("none", "apple", "nvidia")),
                 old.get("accelerator", "none"),
             )
             remote = allow_remote_api
@@ -196,18 +166,11 @@ def register_init(app: typer.Typer) -> None:
                 if not yes:
                     remote = typer.confirm(t("ui.init.remote"), default=remote)
 
-            minutes = _ask("interval", interval, yes, parse_interval)
+            minutes = ask("interval", interval, yes, parse_interval)
             settings = {"lang": lang, "interval.default": str(minutes)}
-            server = _path(server_setting, {"llama.server_path": ""})
-            model = _path(model_settings, {"model.path": "", "model.checked": ""})
-            settings.update(_ask("server", server_path, yes, server))
-            settings.update(_ask("model", model_path, yes, model))
+            server = path_input(server_setting, {"llama.server_path": ""})
+            model = path_input(model_settings, {"model.path": "", "model.checked": ""})
+            settings.update(ask("server", server_path, yes, server))
+            settings.update(ask("model", model_path, yes, model))
             profile = Profile(fields, keywords, languages, system, ram, device, remote)
-            try:
-                save_profile(conn, profile, settings)
-            except sqlite3.Error:
-                typer.echo(t("ui.init.failed"), err=True)
-                raise typer.Exit(2) from None
-            typer.echo(t("ui.init.saved", minutes=minutes))
-            if not fields and not keywords:
-                typer.echo(t("ui.init.empty"))
+            _save(conn, profile, settings)

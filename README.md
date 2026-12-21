@@ -17,10 +17,16 @@ uv tool install git+https://github.com/NO1CXXDER/Expandra.git
 각 명령을 직접 실행할 수도 있습니다. `expandra --help`와 입력 또는 출력이 파이프에 연결된 `expandra`는 도움말을 표시합니다.
 
 ```sh
-expandra init --ui-lang ko
+expandra init
 ```
 
-`init`에서 관심 분야와 PC 환경을 지정하고 탐색 주기를 입력하세요. 예를 들어 한국어 음성 인식 기술을 찾는다면 분야는 `speech-recognition`, 관심 언어는 `ko`, 주기는 `2h`로 설정합니다. 모델을 사용하지 않으면 서버와 모델 경로를 비워 두세요.
+**사용자 설정**과 옵션 없는 `expandra init`은 터미널에서 같은 화면을 엽니다.
+
+1. ↑·↓로 이동하고 Enter로 화면 언어를 고르세요. 관심 분야와 관심 언어는 **Space**로 여러 개를 선택하거나 해제하고 Enter로 넘어갑니다. 먼저 고른 분야부터 검색합니다. 예를 들어 **음성 인식**과 **한국어**를 고르고, 추가 검색어는 건너뛸 수 있습니다.
+2. 운영체제, 메모리, 가속 장치와 외부 API가 필요한 기술의 추천 여부를 확인하세요. 항목을 선택하면 수정할 수 있습니다. 탐색 주기는 목록에서 고르거나 `45m`, `3h`처럼 입력하세요.
+3. 로컬 요약은 나중에 설정할 수 있습니다. 마지막 화면에서 항목을 선택하면 그 부분만 다시 수정합니다. **설정 저장**으로 확정하고 **지금 수집하기**로 첫 수집을 시작하세요. 선택 화면에서 Q를 누르거나 저장 전에 Ctrl+C를 누르면 변경 사항을 버립니다.
+
+기존 `init` 옵션을 지정하거나 입출력을 리디렉션하면 기존 줄 단위 입력을 사용합니다. 자동화에는 `expandra init --yes --field speech-recognition --language ko --interval 2h`처럼 필수 주기를 포함하세요.
 
 **등록한 키워드는 GitHub에 전송될 수 있습니다.** 첫 수집 전에 [데이터 처리](#데이터-처리)를 확인하세요.
 
@@ -51,6 +57,8 @@ expandra trends --limit 5
 GitHub 인증은 선택 사항입니다. 필요한 경우 `EXPANDRA_GITHUB_TOKEN` 환경 변수로만 전달하세요. Expandra는 `.env`를 읽지 않습니다.
 
 ## 선택 기능 · 로컬 요약
+
+기본 위치는 `~/.expandra/runtime/llama-b13408/llama-server`(Windows에서는 `llama-server.exe`)와 `~/.expandra/models/Qwen3-4B-Q4_K_M.gguf`입니다. 두 파일이 있으면 등록할지 선택할 수 있습니다. 다른 위치라면 **파일 경로 직접 입력**을 고르세요. 초기 설정에서는 파일을 다운로드하거나 서버를 실행하지 않습니다.
 
 [llama.cpp 공식 릴리스](https://github.com/ggml-org/llama.cpp/releases)의 `llama-server`와 [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF)의 `Qwen3-4B-Q4_K_M.gguf`를 직접 받은 뒤 `expandra init`에서 두 경로를 등록하세요. 모델 파일의 이름, 크기와 SHA-256을 [모델 목록](expandra/data/models.json)과 대조합니다.
 
@@ -89,10 +97,16 @@ Run `expandra --lang en` to open the English menu. Use ↑ and ↓ to move, Ente
 You can also run commands directly. Use `expandra --help` for help. Running `expandra` without a command also prints help when input or output is redirected.
 
 ```sh
-expandra --lang en init --ui-lang en
+expandra --lang en init
 ```
 
-Choose your interests, confirm your hardware and enter a scan interval. For example, to explore English speech recognition, select `speech-recognition`, enter `en` for the language of interest and set the interval to `2h`. Leave both paths blank to skip local model setup.
+**Preferences** and `expandra init` without command options open the same setup in a terminal.
+
+1. Use ↑ and ↓ to move and Enter to choose your display language. Choose **English** to keep it for future sessions. Press **Space** to toggle multiple fields or languages, then Enter to continue. The order you select fields determines their search priority. Try **Speech recognition** and **English**. You can skip extra keywords.
+2. Check the OS, memory, accelerator and whether to include technologies requiring a remote API. Select a row to change it. Choose a scan interval or enter a custom value such as `45m` or `3h`.
+3. You can defer local summaries. On the review screen, select a row to edit it or **Save settings** to finish. Choose **Collect now** to start scanning. Press Q on a selection screen or Ctrl+C before saving to discard changes.
+
+Passing options to `init` or redirecting input or output preserves the original line prompts. For automation, include the required interval, as in `expandra init --yes --field speech-recognition --language en --interval 2h`.
 
 **Custom keywords can be sent to GitHub.** Review [Data and privacy](#data-and-privacy) before your first scan.
 
@@ -123,6 +137,8 @@ Your profile, collected content, metric history, alerts and cached summaries are
 GitHub authentication is optional. Supply a token only through the `EXPANDRA_GITHUB_TOKEN` environment variable. Expandra does not load `.env` files.
 
 ### Optional local summaries
+
+Setup checks for `~/.expandra/runtime/llama-b13408/llama-server` (`llama-server.exe` on Windows) and `~/.expandra/models/Qwen3-4B-Q4_K_M.gguf`. When it finds both, you can choose to register them. For other locations, choose **Enter file paths**. Setup does not download files or start the server.
 
 Download `llama-server` from the [official llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) and `Qwen3-4B-Q4_K_M.gguf` from [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF). Register both paths in `expandra init`. Expandra checks the model filename, size and SHA-256 against its [model catalog](expandra/data/models.json).
 

@@ -12,12 +12,13 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from expandra import cli
-from expandra.cli import collect_cmds, menu
+from expandra.cli import collect_cmds, menu, wizard
 from expandra.i18n import get_lang, set_lang, t
 from expandra.store.db import connect, db_path
 
 UP, DOWN = "\x1b[A", "\x1b[B"
-PROFILE = "ko\nspeech-recognition\n\nko\nmacos\n16\napple\nn\n2h\n\n\n"
+# 화면 언어, 음성 인식, 키워드 건너뛰기, 한국어, 환경 확인, 2시간, 모델 생략, 저장
+PROFILE = ["\r", DOWN * 5 + " \r", "\r", " \r", "\r", DOWN * 3 + "\r", "\r", "\r"]
 
 
 def run(monkeypatch, keys, answers="", *, args=(), stdin=True, stdout=True):
@@ -32,6 +33,7 @@ def run(monkeypatch, keys, answers="", *, args=(), stdin=True, stdout=True):
             stdout=SimpleNamespace(isatty=lambda: stdout),
         ),
     )
+    monkeypatch.setattr(wizard, "local_pair", lambda: None)
     read = Mock(side_effect=keys)
     monkeypatch.setattr(typer, "getchar", read)
     monkeypatch.setenv("EXPANDRA_FAKE_LLM", "1")
@@ -120,7 +122,7 @@ def test_quit_row_and_key_boundaries(monkeypatch, keys):
 
 def test_first_session_then_open_details_by_actual_id(monkeypatch):
     # 설정 저장 → 수집 → 추천 → 빈 ID로 복귀. 각 명령이 셸로 빠져나가면 실패한다.
-    result = run(monkeypatch, ["\r", "\r", "\r", "q"], PROFILE + "\n\n\n")
+    result = run(monkeypatch, ["\r", *PROFILE, "\r", "\r", "q"], "\n\n\n")
     assert result.exit_code == 0, result.output
     assert "설정을 저장했습니다" in result.output
     assert "추천 기술" in result.output and "ko-asr" in result.output
@@ -140,7 +142,7 @@ def test_first_session_then_open_details_by_actual_id(monkeypatch):
 def test_watch_uses_saved_interval_and_returns(monkeypatch):
     watch = Mock()
     monkeypatch.setattr(collect_cmds, "watch_loop", watch)
-    result = run(monkeypatch, ["\r", "\xe0P", "\r", "q"], PROFILE + "\n\n")
+    result = run(monkeypatch, ["\r", *PROFILE, "\xe0P", "\r", "q"], "\n\n")
     assert result.exit_code == 0
     watch.assert_called_once()
     assert watch.call_args.args[1] == 120
@@ -164,13 +166,13 @@ def test_failed_sync_returns_to_menu_but_direct_command_returns_2(
 
 
 def test_cancel_init_restores_language(monkeypatch):
-    result = run(monkeypatch, ["\r", "q"], "en\n")
+    result = run(monkeypatch, ["\r", DOWN, "\r", "q", "q"])
     assert result.exit_code == 0 and get_lang() == "ko"
     assert result.output.count("사용자 설정") >= 2
 
 
 def test_language_override_lasts_for_session_only(monkeypatch):
-    result = run(monkeypatch, ["\r", "q"], PROFILE + "\n", args=["--lang", "en"])
+    result = run(monkeypatch, ["\r", *PROFILE, "q"], "\n", args=["--lang", "en"])
     assert result.exit_code == 0 and "Saved technologies" in result.output
     assert get_lang() == "en" and cli.decide_lang([]) == "ko"
 

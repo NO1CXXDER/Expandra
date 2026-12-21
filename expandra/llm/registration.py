@@ -7,9 +7,13 @@ from importlib.resources import files
 from pathlib import Path
 
 
-def _models() -> list[dict]:
+def _catalog() -> dict:
     path = files("expandra").joinpath("data").joinpath("models.json")
-    return json.loads(path.read_text(encoding="utf-8"))["models"]
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _models() -> list[dict]:
+    return _catalog()["models"]
 
 
 def server_setting(value: str) -> dict[str, str]:
@@ -46,3 +50,22 @@ def model_settings(value: str) -> dict[str, str]:
             {"size": after.st_size, "mtime": after.st_mtime, "sha256": digest}
         ),
     }
+
+
+def local_pair() -> tuple[Path, Path] | None:
+    """사용자 전용 설치 위치만 조회한다. PATH나 현재 작업 폴더에서 서버를 고르지 않는다."""
+    try:
+        root = Path.home() / ".expandra"
+        spec = _catalog()
+        build = spec["llama_server"]["build"]
+        binary = "llama-server.exe" if os.name == "nt" else "llama-server"
+        server = root / "runtime" / f"llama-{build}" / binary
+        model = root / "models" / spec["models"][0]["file"]
+        if all(
+            p.is_file() and p.resolve().is_relative_to(root.resolve())
+            for p in (server, model)
+        ):
+            return server, model
+    except (OSError, RuntimeError):
+        pass
+    return None

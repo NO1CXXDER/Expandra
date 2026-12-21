@@ -1,7 +1,6 @@
 """터미널용 기능 선택기. 기존 Typer 명령을 같은 프로세스에서 실행한다."""
 
 import re
-from collections.abc import Iterator
 from contextlib import closing
 
 import typer
@@ -12,6 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from expandra.cli.choices import read_keys
 from expandra.i18n import get_lang, set_lang, t
 from expandra.store.db import connect, db_path
 
@@ -61,32 +61,10 @@ def _panel(
     )
 
 
-def _keys() -> Iterator[str]:
-    # 터미널은 방향키 한 번을 여러 번에 나누거나 여러 키를 한 번에 읽을 수 있다.
-    prefix = ""
-    while chunk := typer.getchar():
-        for char in chunk:
-            if char in ("q", "Q", "ㅂ", "\x03", "\x04"):
-                return
-            if char in ("\x1b", "\xe0", "\x00"):
-                prefix = char
-                continue
-            if prefix == "\x1b" and char in ("[", "O"):
-                prefix += char
-                continue
-            if char in ("\r", "\n"):
-                yield "enter"
-            elif prefix in ("\x1b[", "\x1bO") and char in ("A", "B"):
-                yield "up" if char == "A" else "down"
-            elif prefix in ("\xe0", "\x00") and char in ("H", "P"):
-                yield "up" if char == "H" else "down"
-            prefix = ""
-
-
 def _choose(action: str, configured: bool, count: int) -> str:
     console = Console()
     index = _ACTIONS.index(action)
-    keys = _keys()
+    keys = read_keys()
     with Live(
         console=console,
         auto_refresh=False,
@@ -106,6 +84,8 @@ def _choose(action: str, configured: bool, count: int) -> str:
                 return "quit"
             if key == "enter":
                 return action
+            if key == "space":
+                continue
             delta = -1 if key == "up" else 1
             index = (index + delta) % len(_ACTIONS)
 
