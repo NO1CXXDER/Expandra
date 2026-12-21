@@ -51,7 +51,7 @@ def _panel(
         rows.add_row(*cells, style="bold cyan" if active else "")
     if height < 15 or width < 30:
         return Group(rows, keys, hint)
-    return Panel(
+    panel = Panel(
         Group(Text(status, style="dim"), Text(), rows, Text(), hint, keys),
         title="Expandra",
         title_align="left",
@@ -59,6 +59,12 @@ def _panel(
         width=min(64, width),
         box=box.ROUNDED,
     )
+    # 로고는 메뉴 전체가 들어가고도 남는 화면에서만 얹는다. 좁거나 낮으면 메뉴가 먼저다.
+    if height >= 22 and width >= 36:
+        from expandra.cli.logo import header
+
+        return Group(header(), panel)
+    return panel
 
 
 def _keys() -> Iterator[str]:
