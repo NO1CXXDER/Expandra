@@ -60,10 +60,10 @@ def _panel(
         box=box.ROUNDED,
     )
     # 로고는 메뉴 전체가 들어가고도 남는 화면에서만 얹는다. 좁거나 낮으면 메뉴가 먼저다.
-    if height >= 22 and width >= 36:
-        from expandra.cli.logo import header
+    if height >= 20 and width >= 52:
+        from expandra.cli.logo import logo
 
-        return Group(header(), panel)
+        return Group(logo(), panel)
     return panel
 
 

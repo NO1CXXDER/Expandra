@@ -14,32 +14,37 @@ from expandra.i18n import set_lang, t
 BLOCKS = "▀▄█"
 
 
-def render(console, action="trends"):
+ROWS = [chars + logo._GAP + word for (chars, _), word in zip(logo._ICON, logo._WORD)]
+
+
+def render(console, action="trends", configured=True):
     with console.capture() as capture:
-        console.print(menu._panel(action, True, 3, *console.size))
+        console.print(menu._panel(action, configured, 3, *console.size))
     return capture.get()
 
 
 def test_logo_rows_match_their_colors():
-    assert logo.HEIGHT == 6
-    for chars, colors in logo._ROWS:
-        assert len(chars) == logo.WIDTH and set(chars) <= set(BLOCKS + " ")
+    assert (logo.WIDTH, logo.HEIGHT) == (50, 4) and len(logo._WORD) == logo.HEIGHT
+    for (chars, colors), word in zip(logo._ICON, logo._WORD, strict=True):
+        assert len(chars) == 8 and set(chars + word) <= set(BLOCKS + " ")
         assert len(colors.split()) == len(chars.replace(" ", ""))
-    assert logo.logo().plain == "\n".join(chars for chars, _ in logo._ROWS)
+        assert len(word) == len(logo._WORD[0])
+    assert logo.logo().plain.splitlines() == ROWS
 
 
 @pytest.mark.parametrize("lang", ["ko", "en"])
 # Windows의 옛 콘솔에서는 Rich가 폭을 한 칸 줄여 쓰므로 경계보다 한 칸 넓게 잡는다.
-@pytest.mark.parametrize("size", [(80, 24), (37, 22), (120, 40)])
-def test_roomy_terminal_shows_logo_above_the_whole_menu(lang, size):
+@pytest.mark.parametrize("size", [(80, 24), (53, 20), (120, 40)])
+@pytest.mark.parametrize("configured", [True, False])
+def test_roomy_terminal_shows_logo_above_the_whole_menu(lang, size, configured):
     set_lang(lang)
     console = Console(width=size[0], height=size[1], color_system=None)
     for name in menu._ACTIONS:
-        lines = render(console, name).splitlines()
+        lines = render(console, name, configured).splitlines()
         assert len(lines) <= console.height
         assert max(map(cell_len, lines)) <= console.width
-        assert [line[: logo.WIDTH] for line in lines[: logo.HEIGHT]] == [
-            chars for chars, _ in logo._ROWS
+        assert [line.rstrip() for line in lines[: logo.HEIGHT]] == [
+            row.rstrip() for row in ROWS
         ]
         body = "\n".join(lines[logo.HEIGHT :])
         assert "❯ " + t("ui.menu." + name) in body and "Enter" in body
@@ -47,7 +52,7 @@ def test_roomy_terminal_shows_logo_above_the_whole_menu(lang, size):
             assert t("ui.menu." + other) in body
 
 
-@pytest.mark.parametrize("size", [(80, 21), (35, 30), (32, 7), (80, 14)])
+@pytest.mark.parametrize("size", [(80, 19), (51, 30), (32, 7), (80, 14)])
 def test_tight_terminal_keeps_the_menu_without_logo(size):
     set_lang("ko")
     console = Console(width=size[0], height=size[1], color_system=None)
