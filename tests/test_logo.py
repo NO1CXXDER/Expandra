@@ -14,7 +14,8 @@ from expandra.i18n import set_lang, t
 BLOCKS = "▀▄█"
 
 
-ROWS = [chars + logo._GAP + word for (chars, _), word in zip(logo._ICON, logo._WORD)]
+ICON = ["██ ▄██", "▄▄██▀ ", "██▀ ██"]
+ROWS = [ICON[0], ICON[1] + "  Expandra", ICON[2]]
 
 
 def render(console, action="trends", configured=True):
@@ -23,48 +24,17 @@ def render(console, action="trends", configured=True):
     return capture.get()
 
 
-def test_logo_rows_match_their_colors():
-    assert (logo.WIDTH, logo.HEIGHT) == (50, 4) and len(logo._WORD) == logo.HEIGHT
-    for (chars, colors), word in zip(logo._ICON, logo._WORD, strict=True):
-        assert len(chars) == 8 and set(chars + word) <= set(BLOCKS + " ")
+def test_logo_is_the_reviewed_icon_with_the_name_beside_it():
+    assert (logo.WIDTH, logo.HEIGHT) == (16, 3)
+    assert [chars for chars, _ in logo._ICON] == ICON
+    for chars, colors in logo._ICON:
         assert len(colors.split()) == len(chars.replace(" ", ""))
-        assert len(word) == len(logo._WORD[0])
     assert logo.logo().plain.splitlines() == ROWS
-
-
-# 이름 글자의 점 그림. 한 칸이 위아래 두 점이므로 4줄이 8행이 된다.
-WORD_PIXELS = """
-.......................................
-####........................#..........
-#....#..#.###...##..###...###.#.##..##.
-###..#..#.#..#....#.#..#.#..#.##......#
-#.....##..#..#..###.#..#.#..#.#.....###
-#....#..#.#..#.#..#.#..#.#..#.#....#..#
-####.#..#.###...###.#..#..###.#.....###
-..........#............................
-""".split()
-
-
-def test_word_spells_expandra():
-    halves = {" ": "..", "▀": "#.", "▄": ".#", "█": "##"}
-    pixels = []
-    for row in logo._WORD:
-        pixels += ["".join(halves[char][half] for char in row) for half in (0, 1)]
-    assert pixels == WORD_PIXELS
-
-
-def test_icon_art_is_the_reviewed_one():
-    assert [chars for chars, _ in logo._ICON] == [
-        "███  ▄██",
-        " ▀▄▄███▀",
-        "█████▀▄▄",
-        "███▀  ██",
-    ]
 
 
 @pytest.mark.parametrize("lang", ["ko", "en"])
 # Windows의 옛 콘솔에서는 Rich가 폭을 한 칸 줄여 쓰므로 경계보다 한 칸 넓게 잡는다.
-@pytest.mark.parametrize("size", [(80, 24), (53, 20), (120, 40)])
+@pytest.mark.parametrize("size", [(80, 24), (37, 20), (120, 40)])
 @pytest.mark.parametrize("configured", [True, False])
 def test_roomy_terminal_shows_logo_above_the_whole_menu(lang, size, configured):
     set_lang(lang)
@@ -82,7 +52,7 @@ def test_roomy_terminal_shows_logo_above_the_whole_menu(lang, size, configured):
             assert t("ui.menu." + other) in body
 
 
-@pytest.mark.parametrize("size", [(80, 19), (51, 30), (32, 7), (80, 14)])
+@pytest.mark.parametrize("size", [(80, 19), (35, 30), (32, 7), (80, 14)])
 def test_tight_terminal_keeps_the_menu_without_logo(size):
     set_lang("ko")
     console = Console(width=size[0], height=size[1], color_system=None)
